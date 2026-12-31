@@ -52,3 +52,8 @@ Os números ficam em `sim/config.blood`.
 
 As imagens, os modelos 3D, as músicas e a maior parte dos efeitos sonoros foram gerados com IA, no [Higgsfield](https://higgsfield.ai).
 As fontes são Barlow Condensed e Saira Stencil One, com licença OFL.
+
+## Licença
+
+Todos os direitos reservados. O código está aqui só para leitura: não é permitido usar, copiar, modificar nem distribuir
+o jogo ou os materiais dele sem autorização por escrito. Os termos completos estão em [LICENSE](LICENSE).
