@@ -1,9 +1,59 @@
-# Zombie Game (Blood)
+<div align="center">
 
-Um jogo de zumbis visto de cima, para o navegador, com todas as regras e a física escritas em
-[Blood](https://github.com/anomalyco/blood) e compiladas para WebAssembly. O navegador só desenha (Three.js), lê teclado e mouse e mostra as telas.
+# Zombie Game
 
-## Rodar
+**Chegue ao X. Segure a posição. Sobreviva à próxima fase.**
+
+Um jogo de zumbis visto de cima, direto no navegador, com fases infinitas e ranking.
+
+### [▶ Jogar agora](https://marcos-venicius.github.io/zombie-game-blood/)
+
+Para computador, com teclado e mouse.
+
+<img src="docs/images/menu.webp" alt="Menu do jogo: um soldado de costas diante de uma rua tomada por zumbis, com o rank do jogador e os controles" width="100%">
+
+</div>
+
+## O jogo
+
+Você é o último soldado de uma avenida abandonada. Em cada fase há um **X** no mapa: chegue até ele e segure a posição
+enquanto a horda vem de todos os lados. Conquistou a zona, a próxima fase começa, maior e mais difícil.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/zona.webp" alt="O soldado dentro do círculo do X, atirando nos zumbis que chegam"><br><b>Segure a zona.</b> Fora dela, o tempo conquistado vai diminuindo aos poucos.</td>
+    <td width="50%"><img src="docs/images/bomba.webp" alt="Uma bomba explode no meio da horda ao lado de contêineres"><br><b>Abra caminho.</b> A bomba limpa um grupo inteiro, mas demora para recarregar.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/noite.webp" alt="Fase noturna: a lanterna do soldado ilumina a horda que se aproxima"><br><b>Sobreviva à noite.</b> A cada três fases escurece, e só a lanterna mostra o que vem vindo.</td>
+    <td width="50%"><img src="docs/images/rank.webp" alt="Tela de subida de rank com o emblema do Ouro 1"><br><b>Suba no ranking.</b> De Bronze a Mestre, com cinco níveis em cada rank.</td>
+  </tr>
+</table>
+
+### Como jogar
+
+| Tecla | Ação |
+|---|---|
+| <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> | mover |
+| <kbd>Mouse</kbd> | mirar |
+| <kbd>Botão esquerdo</kbd> | atirar (segure para rajada, a munição do rifle é infinita) |
+| <kbd>Botão direito</kbd> | soltar bomba |
+| <kbd>E</kbd> | usar kit médico |
+| <kbd>Esc</kbd> | pausar |
+
+- **Kits médicos** aparecem flutuando pelo mapa, e dá para guardar até três. Enquanto usa um, você anda, mas não atira.
+- **Fúria:** cada zumbi morto enche a barra, e cada golpe levado tira metade dela. Com a barra cheia, uma **metralhadora**
+  cai perto de você e espera 20 segundos. Ela atira mais rápido e mais forte, mas pesa, e quebra depois de 300 tiros.
+  A cada uma que você pega na partida, a próxima pede mais 15 mortes.
+- **Ranking:** fases concluídas e zumbis mortos dão PR. A partir da Prata, cada partida também custa PR, então dá para cair.
+- **Progresso salvo:** ranking, recorde e a partida em andamento ficam guardados no navegador.
+
+## Por dentro
+
+Todas as regras e a física são escritas em [Blood](https://github.com/anomalyco/blood) e compiladas para WebAssembly.
+O navegador só desenha, com [Three.js](https://threejs.org), lê teclado e mouse e mostra as telas.
+
+### Rodar
 
 Precisa do Blood 0.0.28 em `~/.blood`, do Clang 16+ e do `wasm-ld` (do pacote `lld` ou do Rust, que o script encontra sozinho).
 
@@ -16,7 +66,13 @@ npm run build   # versão final em dist/
 
 Depois de mudar um arquivo `.blood` com o jogo aberto, rode `npm run build:sim` e recarregue a página.
 
-## Onde mexer
+### Publicar
+
+`.github/workflows/pages.yml` testa, compila e publica o jogo no GitHub Pages a cada push na `main`. Em pull requests ele
+só testa e compila. No repositório, é preciso escolher uma vez **Settings > Pages > Source > GitHub Actions**.
+Para mudar a versão do Blood, troque `BLOOD_VERSION` e `BLOOD_SHA256` nesse arquivo, junto com o `package.lock`.
+
+### Onde mexer
 
 - `sim/config.blood`: todos os números de balanceamento.
 - `sim/rank.blood`: ranks, custos e ganhos de PR.
@@ -40,13 +96,6 @@ Depois de mudar um arquivo `.blood` com o jogo aberto, rode `npm run build:sim` 
 No modo de desenvolvimento, `__game.jump(12)` no console pula para a fase 12 durante uma partida.
 
 O Blood ainda é pré-alfa e muda sem compatibilidade. Ao atualizar, rode `blood rewrite --to X.Y.Z` e `npm test`.
-
-## Metralhadora
-
-Cada zumbi morto enche a barra de fúria, e cada golpe levado tira metade dela. Com a barra cheia, uma metralhadora cai
-perto do jogador e espera 20 segundos. Ela atira mais rápido e mais forte, mas deixa o soldado mais lento e quebra depois
-de 300 tiros. Só atirar gasta a arma. A cada metralhadora pega na partida, a próxima pede mais 15 mortes.
-Os números ficam em `sim/config.blood`.
 
 ## Créditos
 
