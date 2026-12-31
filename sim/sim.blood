@@ -8,6 +8,10 @@ pub struct Input {
     aim: Point
     firing: bool = false
     bomb: Option<Point> = .None
+    /// Starts using a medkit, if there is one and it would help.
+    heal: bool = false
+    /// Ground point at the center of the screen. Without one, the camera is over the player.
+    camera: Option<Point> = .None
 }
 
 @derive(Copy)
@@ -38,11 +42,19 @@ pub struct Bullet {
     at: Point
     dx: f64
     dz: f64
+    damage: f64 = BULLET_DAMAGE
     travelled: f64 = 0.0
 }
 
 @derive(Copy)
 pub struct Bomb {
+    at: Point
+    time_left: f64
+}
+
+/// A medkit or a minigun, floating in place until the player touches it or its time ends.
+@derive(Copy)
+pub struct Item {
     at: Point
     time_left: f64
 }
@@ -57,11 +69,20 @@ pub enum Status {
 /// What happened since the browser last asked. Only the visual layer reads it.
 @derive(Copy)
 pub enum Event {
-    Shot(Point, Point)
+    /// Place, direction, and whether it came from the minigun.
+    Shot(Point, Point, bool)
     Impact(Point, bool)
     Kill(Point, Kind)
     Explosion(Point)
     Hurt
+    Pickup(Point)
+    /// Started using a medkit.
+    Bandage(Point)
+    Heal(Point)
+    /// The fury bar is full and a minigun landed.
+    MinigunLanded(Point)
+    MinigunTaken(Point)
+    MinigunBroke(Point)
 }
 
 /// Match totals, carried from one phase to the next.
@@ -72,7 +93,18 @@ pub struct Totals {
     kills: u32 = 0
     ranked_kills: u32 = 0
     bomb_cooldown: f64 = 0.0
+    medkits: u32 = 0
+    /// Seconds until the next medkit appears.
+    medkit_in: f64 = MEDKIT_FIRST
+    /// Kills since the last minigun, less what the hits took.
+    fury: f64 = 0.0
+    miniguns_taken: u32 = 0
+    /// Shots left in the minigun in hand, or 0 when holding the rifle.
+    minigun: u32 = 0
 }
+
+/// Kills that fill the fury bar.
+pub fn Totals.fury_needed(t: Totals) -> u32 { FURY_FIRST + std.num.min(t.miniguns_taken, 1000) * FURY_MORE }
 
 /// One phase: map, physics, horde and rules. Knows nothing about graphics.
 pub struct Sim {
@@ -89,13 +121,18 @@ pub struct Sim {
     corpses: Vec<Corpse>
     bullets: Vec<Bullet>
     bombs: Vec<Bomb>
+    medkits: Vec<Item>
+    minigun_drop: Option<Item> = .None
     events: Vec<Event>
     status: Status = .Running
     totals: Totals
+    camera: Point
     hold_seconds: f64
     held: f64 = 0.0
+    /// Seconds left to finish using a medkit, or 0 when not using one.
+    healing: f64 = 0.0
     in_zone: bool = false
-    shot_in: f64 = 0.0
+    shot_in: f64 = STEP
     grace_left: f64 = 0.0
     spawn_budget: f64 = 0.0
     phase_kills: u32 = 0
@@ -118,8 +155,10 @@ pub fn Sim.new(phase: u32, seed: u32, totals: Totals) -> Sim {
         corpses: []
         bullets: []
         bombs: []
+        medkits: []
         events: []
         totals
+        camera: start
         hold_seconds: zone_seconds(phase)
     }
     update_field(mut s)
@@ -134,9 +173,11 @@ pub fn Sim.step(mut s: Sim, input: Input) {
     s.tick += 1
     if s.status != .Dead {
         move_player(mut s, input)
+        use_medkit(mut s, input)
         shoot(mut s, input)
         throw_bomb(mut s, input)
     }
+    s.camera = input.camera ?? s.player.body.at()
     move_bullets(mut s)
     drop_bombs(mut s)
     update_field(mut s)
@@ -145,6 +186,8 @@ pub fn Sim.step(mut s: Sim, input: Input) {
     if s.status == .Running {
         attack_player(mut s)
         keep_spawning(mut s)
+        update_medkits(mut s)
+        update_minigun(mut s)
         update_zone(mut s)
     }
     age_corpses(mut s)
@@ -157,9 +200,9 @@ pub fn Sim.pick_kind(mut s: Sim) -> Kind {
     .Common
 }
 
-pub fn on_screen(player: Point, p: Point) -> bool {
-    let dz = p.z - player.z
-    (p.x - player.x).abs() < SCREEN_SIDE && dz > -SCREEN_TOP && dz < SCREEN_BOTTOM
+pub fn on_screen(camera: Point, p: Point) -> bool {
+    let dz = p.z - camera.z
+    (p.x - camera.x).abs() < SCREEN_SIDE && dz > -SCREEN_TOP && dz < SCREEN_BOTTOM
 }
 
 fn hidden_spot(mut s: Sim) -> Option<Point> {
@@ -168,7 +211,7 @@ fn hidden_spot(mut s: Sim) -> Option<Point> {
         let cell = (s.rng.next() * s.map.cells.len().to_f64()).to_i64()
         if s.map.cells[cell.to_u64()] != 0 { continue }
         let p = s.map.center(cell)
-        if !on_screen(player, p) && p.distance(player) >= MIN_SPAWN_DISTANCE { return .Some(p) }
+        if !on_screen(s.camera, p) && p.distance(player) >= MIN_SPAWN_DISTANCE { return .Some(p) }
     }
     .None
 }
@@ -193,7 +236,7 @@ pub fn Sim.spawn(mut s: Sim, kind: Kind) -> bool {
 
 fn move_player(mut s: Sim, input: Input) {
     let length = length2(input.move_x, input.move_z)
-    let scale = if length > 0.0 { PLAYER_SPEED / length.max(1.0) } else { 0.0 }
+    let scale = if length > 0.0 { PLAYER_SPEED * (if s.totals.minigun > 0 { MINIGUN_WALK } else { 1.0 }) / length.max(1.0) } else { 0.0 }
     s.player.body.vx = input.move_x * scale
     s.player.body.vz = input.move_z * scale
     let ax = input.aim.x - s.player.body.x
@@ -202,15 +245,26 @@ fn move_player(mut s: Sim, input: Input) {
 }
 
 fn shoot(mut s: Sim, input: Input) {
-    s.shot_in = (s.shot_in - STEP).max(0.0)
-    if !input.firing || s.shot_in > 0.000001 { return }
-    s.shot_in = 1.0 / SHOTS_PER_SECOND
-    let angle = s.player.yaw + (s.rng.next() * 2.0 - 1.0) * BULLET_SPREAD
+    s.shot_in -= STEP
+    if !input.firing || s.healing > 0.0 {
+        // One step, so the next shot leaves at once and nothing is saved up.
+        s.shot_in = s.shot_in.max(STEP)
+        return
+    }
+    if s.shot_in > 0.000001 { return }
+    let heavy = s.totals.minigun > 0
+    let (rate, spread, damage) = if heavy { (MINIGUN_SHOTS_PER_SECOND, MINIGUN_SPREAD, MINIGUN_DAMAGE) } else { (SHOTS_PER_SECOND, BULLET_SPREAD, BULLET_DAMAGE) }
+    // Added, not set, so a rate that doesn't fit whole steps still comes out right.
+    s.shot_in += 1.0 / rate
+    let angle = s.player.yaw + (s.rng.next() * 2.0 - 1.0) * spread
     let at = s.player.body.at()
     let dx = angle.sin()
     let dz = angle.cos()
-    s.bullets.push(Bullet { at, dx, dz })
-    s.events.push(.Shot(at, Point { x: dx, z: dz }))
+    s.bullets.push(Bullet { at, dx, dz, damage })
+    s.events.push(.Shot(at, Point { x: dx, z: dz }, heavy))
+    if !heavy { return }
+    s.totals.minigun -= 1
+    if s.totals.minigun == 0 { s.events.push(.MinigunBroke(at)) }
 }
 
 fn throw_bomb(mut s: Sim, input: Input) {
@@ -242,7 +296,7 @@ fn move_bullets(mut s: Sim) {
             s.events.push(.Impact(Point { x: b.at.x + b.dx * reach, z: b.at.z + b.dz * reach }, target is .Some(_)))
             if target is .Some(j) {
                 let push = s.zombies[j].kind.spec().knockback
-                damage(mut s, j, BULLET_DAMAGE, b.dx * push, b.dz * push, 1.5)
+                damage(mut s, j, b.damage, b.dx * push, b.dz * push, 1.5)
             }
         }
         b.at = Point { x: b.at.x + b.dx * distance, z: b.at.z + b.dz * distance }
@@ -294,6 +348,7 @@ fn damage(mut s: Sim, i: u64, amount: f64, push_x: f64, push_z: f64, lift: f64) 
     s.totals.score += points
     if s.phase_kills < RANKED_KILLS_PER_PHASE { s.totals.ranked_kills += 1 }
     s.phase_kills += 1
+    if s.totals.minigun == 0 { s.totals.fury = (s.totals.fury + 1.0).min(s.totals.fury_needed().to_f64()) }
 }
 
 /// Turns a zombie into a loose body, which falls towards where it was pushed.
@@ -389,6 +444,8 @@ fn attack_player(mut s: Sim) {
         s.grace_left = HIT_GRACE
         s.totals.hp = (s.totals.hp - z.kind.spec().damage).max(0.0)
         s.events.push(.Hurt)
+        // Once it is earned, a hit doesn't take the minigun away.
+        if s.minigun_drop is .None { s.totals.fury *= FURY_KEPT }
         if s.totals.hp == 0.0 {
             s.status = .Dead
             s.player.body.vx = 0.0
@@ -409,6 +466,86 @@ fn keep_spawning(mut s: Sim) {
         let kind = s.pick_kind()
         let _ = s.spawn(kind)
     }
+}
+
+fn use_medkit(mut s: Sim, input: Input) {
+    if s.healing <= 0.0 {
+        if !input.heal || s.totals.medkits == 0 || s.totals.hp >= PLAYER_HP { return }
+        s.healing = MEDKIT_USE
+        s.events.push(.Bandage(s.player.body.at()))
+        return
+    }
+    s.healing = (s.healing - STEP).max(0.0)
+    if s.healing > 0.000001 { return }
+    s.healing = 0.0
+    s.totals.medkits -= 1
+    s.totals.hp = (s.totals.hp + MEDKIT_HEAL).min(PLAYER_HP)
+    s.events.push(.Heal(s.player.body.at()))
+}
+
+/// A free cell around the player, with free cells on every side.
+fn item_spot(mut s: Sim, nearest: f64, farthest: f64) -> Option<Point> {
+    let player = s.player.body.at()
+    let half = s.map.half()
+    for _ in 0..30u64 {
+        let angle = s.rng.next() * std.f64.PI * 2.0
+        let distance = nearest + s.rng.next() * (farthest - nearest)
+        let col = (player.x + angle.sin() * distance + half).floor().to_i64()
+        let row = (player.z + angle.cos() * distance + half).floor().to_i64()
+        let free = true
+        for r in 0..3i64 {
+            for c in 0..3i64 { if s.map.is_blocked(row + r - 1, col + c - 1) { free = false } }
+        }
+        if free { return .Some(s.map.center(row * s.map.size + col)) }
+    }
+    .None
+}
+
+fn update_medkits(mut s: Sim) {
+    let player = s.player.body.at()
+    let i = s.medkits.len()
+    while i > 0 {
+        i -= 1
+        let kit = s.medkits[i]
+        kit.time_left -= STEP
+        s.medkits[i] = kit
+        let taken = s.totals.medkits < MEDKITS_CARRIED && kit.at.distance(player) <= PICKUP_REACH
+        if taken {
+            s.totals.medkits += 1
+            s.events.push(.Pickup(kit.at))
+        }
+        if taken || kit.time_left <= 0.0 { let _ = try s.medkits.swap_remove(i) }
+    }
+    if s.medkits.len() >= MEDKITS_ON_MAP { return }
+    s.totals.medkit_in = (s.totals.medkit_in - STEP).max(0.0)
+    if s.totals.medkit_in > 0.0 { return }
+    let .Some(at) = item_spot(mut s, MEDKIT_NEAREST, MEDKIT_FARTHEST) else { return }
+    s.medkits.push(Item { at, time_left: MEDKIT_SECONDS })
+    s.totals.medkit_in = MEDKIT_EVERY
+}
+
+/// The fury stays full while a minigun waits, so one left behind on a phase change lands again.
+fn update_minigun(mut s: Sim) {
+    if s.minigun_drop is .Some(waiting) {
+        let drop = waiting
+        drop.time_left -= STEP
+        s.minigun_drop = .Some(drop)
+        if drop.at.distance(s.player.body.at()) <= PICKUP_REACH {
+            s.minigun_drop = .None
+            s.totals.fury = 0.0
+            s.totals.miniguns_taken += 1
+            s.totals.minigun = MINIGUN_SHOTS
+            s.events.push(.MinigunTaken(drop.at))
+        } else if drop.time_left <= 0.0 {
+            s.minigun_drop = .None
+            s.totals.fury = 0.0
+        }
+        return
+    }
+    if s.totals.minigun > 0 || s.totals.fury < s.totals.fury_needed().to_f64() { return }
+    let .Some(at) = item_spot(mut s, MINIGUN_NEAREST, MINIGUN_FARTHEST) else { return }
+    s.minigun_drop = .Some(Item { at, time_left: MINIGUN_WAITS })
+    s.events.push(.MinigunLanded(at))
 }
 
 fn update_zone(mut s: Sim) {

@@ -14,6 +14,23 @@ pub const HIT_GRACE: f64 = 0.14
 
 pub const SHOTS_PER_SECOND: f64 = 12.0
 pub const BULLET_DAMAGE: f64 = 20.0
+/// The prize for killing without being hit.
+pub const MINIGUN_SHOTS_PER_SECOND: f64 = 25.0
+pub const MINIGUN_DAMAGE: f64 = 30.0
+pub const MINIGUN_SPREAD: f64 = 0.045
+/// Shots until it breaks, and how fast the player walks with it, relative to normal.
+pub const MINIGUN_SHOTS: u32 = 300
+pub const MINIGUN_WALK: f64 = 0.8
+/// Kills that fill the fury bar for the first time, and how many more each minigun taken in the match adds.
+pub const FURY_FIRST: u32 = 25
+pub const FURY_MORE: u32 = 15
+/// Share of the fury kept after a hit.
+pub const FURY_KEPT: f64 = 0.5
+/// Where the minigun lands, away from the player, and the seconds it waits there.
+pub const MINIGUN_NEAREST: f64 = 13.0
+pub const MINIGUN_FARTHEST: f64 = 17.0
+pub const MINIGUN_WAITS: f64 = 20.0
+
 pub const BULLET_SPEED: f64 = 60.0
 pub const BULLET_RANGE: f64 = 45.0
 /// Half-angle, radians.
@@ -27,6 +44,24 @@ pub const BOMB_FALL: f64 = 0.55
 pub const BOMB_RADIUS: f64 = 5.5
 pub const BOMB_DAMAGE: f64 = 260.0
 pub const BOMB_KNOCKBACK: f64 = 16.0
+
+/// Life one medkit gives back.
+pub const MEDKIT_HEAL: f64 = 40.0
+/// Seconds it takes to use one. The player can walk meanwhile, but not shoot.
+pub const MEDKIT_USE: f64 = 1.5
+/// How many the player can carry.
+pub const MEDKITS_CARRIED: u32 = 3
+pub const MEDKITS_ON_MAP: u64 = 2
+/// Seconds until the first medkit of a match, and from one to the next.
+pub const MEDKIT_FIRST: f64 = 8.0
+pub const MEDKIT_EVERY: f64 = 20.0
+/// Seconds a medkit waits to be picked up.
+pub const MEDKIT_SECONDS: f64 = 40.0
+/// Distance from the player where they appear, and where they are picked up.
+pub const MEDKIT_NEAREST: f64 = 7.0
+pub const MEDKIT_FARTHEST: f64 = 12.0
+/// For the minigun too.
+pub const PICKUP_REACH: f64 = 1.3
 
 pub const ZONE_RADIUS: f64 = 4.0
 pub const ZONE_BASE_SECONDS: f64 = 10.0

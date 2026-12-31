@@ -11,11 +11,14 @@ export class Input {
   firing = false;
   /** Screen point of a right click not yet used. */
   bombClick: { x: number; y: number } | null = null;
+  /** The key to use a medkit was pressed and not yet handled. */
+  healPress = false;
   private readonly held = new Set<string>();
 
   constructor(canvas: HTMLCanvasElement, onEscape: () => void, onBlur: () => void) {
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Escape' && !e.repeat) onEscape();
+      if (e.code === 'KeyE' && !e.repeat) this.healPress = true;
       if (!MOVES[e.code]) return;
       this.held.add(e.code);
       if (e.code.startsWith('Arrow')) e.preventDefault();
@@ -42,6 +45,7 @@ export class Input {
     this.held.clear();
     this.firing = false;
     this.bombClick = null;
+    this.healPress = false;
   }
 
   move(): { x: number; z: number } {

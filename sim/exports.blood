@@ -27,14 +27,37 @@ pub fn game_enter_phase(game: u64, phase: u32, seed: u32) -> u32 {
     })
 }
 
+/// Puts a match saved by the browser back where it was. Called right after game_new, with the saved phase and seed.
+@export("game_restore")
+pub fn game_restore(game: u64, hp: f64, bomb_cooldown: f64, score: f64, kills: u32, ranked_kills: u32, phase_kills: u32, medkits: u32, medkit_in: f64, fury: f64, miniguns_taken: u32, minigun: u32) -> u32 {
+    with_sim(game, { mut s =>
+        s.totals = Totals {
+            hp: hp.min(PLAYER_HP)
+            score: score.to_u64()
+            kills
+            ranked_kills
+            bomb_cooldown: bomb_cooldown.min(BOMB_COOLDOWN)
+            medkits: std.num.min(medkits, MEDKITS_CARRIED)
+            medkit_in: medkit_in.min(MEDKIT_EVERY)
+            fury
+            miniguns_taken
+            minigun: std.num.min(minigun, MINIGUN_SHOTS)
+        }
+        s.phase_kills = phase_kills
+        1
+    })
+}
+
 @export("game_step")
-pub fn game_step(game: u64, move_x: f64, move_z: f64, aim_x: f64, aim_z: f64, firing: u32, bomb: u32, bomb_x: f64, bomb_z: f64) -> u32 {
+pub fn game_step(game: u64, move_x: f64, move_z: f64, aim_x: f64, aim_z: f64, firing: u32, bomb: u32, bomb_x: f64, bomb_z: f64, heal: u32, camera_x: f64, camera_z: f64) -> u32 {
     let input = Input {
         move_x
         move_z
         aim: Point { x: aim_x, z: aim_z }
         firing: firing != 0
         bomb: if bomb != 0 { .Some(Point { x: bomb_x, z: bomb_z }) } else { .None }
+        heal: heal != 0
+        camera: .Some(Point { x: camera_x, z: camera_z })
     }
     with_sim(game, { mut s =>
         s.step(input)
@@ -51,11 +74,13 @@ pub fn game_state(game: u64, mut out: [f64]) -> u32 {
             .Cleared => 1.0
             .Dead => 2.0
         }
-        let row: [f64; 21] = [
+        let row: [f64; 29] = [
             s.phase.to_f64(), status, s.held, s.hold_seconds, if s.in_zone { 1.0 } else { 0.0 }, s.totals.bomb_cooldown,
             s.totals.hp, s.totals.score.to_f64(), s.totals.kills.to_f64(), s.totals.ranked_kills.to_f64(), s.phases_cleared().to_f64(),
             s.player.body.x, s.player.body.z, s.player.before.x, s.player.before.z, s.player.yaw,
             s.map.size.to_f64(), s.map.goal.x, s.map.goal.z, s.map.start.x, s.map.start.z,
+            s.phase_kills.to_f64(), s.totals.medkits.to_f64(), s.totals.medkit_in, s.healing,
+            s.totals.fury, s.totals.fury_needed().to_f64(), s.totals.miniguns_taken.to_f64(), s.totals.minigun.to_f64(),
         ]
         for i in 0..row.len() { out[i] = row[i] }
         1
@@ -152,6 +177,33 @@ pub fn game_bombs(game: u64, mut out: [f32]) -> u32 {
     })
 }
 
+@export("game_medkits")
+pub fn game_medkits(game: u64, mut out: [f32]) -> u32 {
+    with_sim(game, { mut s =>
+        let at: u64 = 0
+        for m in s.medkits {
+            if at + 3 > out.len() { break }
+            out[at] = m.at.x.to_f32()
+            out[at + 1] = m.at.z.to_f32()
+            out[at + 2] = m.time_left.to_f32()
+            at += 3
+        }
+        (at / 3).to_u32()
+    })
+}
+
+/// At most one row, because only one minigun waits at a time.
+@export("game_minigun")
+pub fn game_minigun(game: u64, mut out: [f32]) -> u32 {
+    with_sim(game, { mut s =>
+        let .Some(m) = s.minigun_drop else { return 0 }
+        out[0] = m.at.x.to_f32()
+        out[1] = m.at.z.to_f32()
+        out[2] = m.time_left.to_f32()
+        1
+    })
+}
+
 /// Rows of kind, x, z and two extra numbers. Reading the events empties the list.
 @export("game_events")
 pub fn game_events(game: u64, mut out: [f32]) -> u32 {
@@ -160,11 +212,17 @@ pub fn game_events(game: u64, mut out: [f32]) -> u32 {
         for e in s.events {
             if at + 5 > out.len() { break }
             let (kind, p, a, b) = match e {
-                .Shot(p, d) => (0.0f32, p, d.x, d.z)
+                .Shot(p, d, heavy) => (if heavy { 8.0f32 } else { 0.0f32 }, p, d.x, d.z)
                 .Impact(p, flesh) => (1.0f32, p, if flesh { 1.0f64 } else { 0.0f64 }, 0.0f64)
                 .Kill(p, k) => (2.0f32, p, k.index().to_f64(), 0.0f64)
                 .Explosion(p) => (3.0f32, p, 0.0f64, 0.0f64)
                 .Hurt => (4.0f32, s.player.body.at(), 0.0f64, 0.0f64)
+                .Pickup(p) => (5.0f32, p, 0.0f64, 0.0f64)
+                .Heal(p) => (6.0f32, p, 0.0f64, 0.0f64)
+                .Bandage(p) => (7.0f32, p, 0.0f64, 0.0f64)
+                .MinigunLanded(p) => (9.0f32, p, 0.0f64, 0.0f64)
+                .MinigunTaken(p) => (10.0f32, p, 0.0f64, 0.0f64)
+                .MinigunBroke(p) => (11.0f32, p, 0.0f64, 0.0f64)
             }
             out[at] = kind
             out[at + 1] = p.x.to_f32()
@@ -184,10 +242,11 @@ pub fn game_config(mut out: [f64]) -> u32 {
     let common = Kind.Common.spec()
     let runner = Kind.Runner.spec()
     let tank = Kind.Tank.spec()
-    let row: [f64; 19] = [
+    let row: [f64; 23] = [
         STEP, PLAYER_RADIUS, PLAYER_HEIGHT, PLAYER_HP, GUN_HEIGHT, BOMB_COOLDOWN, BOMB_FALL, BOMB_RADIUS, ZONE_RADIUS,
         MAX_ALIVE.to_f64(), MAX_CORPSES.to_f64(), CORPSE_SECONDS, EVAPORATE_SECONDS,
         common.radius, common.height, runner.radius, runner.height, tank.radius, tank.height,
+        MEDKITS_CARRIED.to_f64(), MEDKIT_HEAL, MEDKIT_USE, MINIGUN_SHOTS.to_f64(),
     ]
     for i in 0..row.len() { out[i] = row[i] }
     1
@@ -222,13 +281,16 @@ pub fn root(flag: u32) -> u32 {
         let rows: Vec<f32> = []
         let game = game_new(1, 1)
         let _ = game_enter_phase(game, 1, 1)
-        let _ = game_step(game, 0.0, 0.0, 0.0, 0.0, 0, 0, 0.0, 0.0)
+        let _ = game_restore(game, 1.0, 0.0, 0.0, 0, 0, 0, 0, 0.0, 0.0, 0, 0)
+        let _ = game_step(game, 0.0, 0.0, 0.0, 0.0, 0, 0, 0.0, 0.0, 0, 0.0, 0.0)
         let _ = game_state(game, mut numbers)
         let _ = game_blocks(game, mut rows)
         let _ = game_zombies(game, mut rows)
         let _ = game_corpses(game, mut rows)
         let _ = game_bullets(game, mut rows)
         let _ = game_bombs(game, mut rows)
+        let _ = game_medkits(game, mut rows)
+        let _ = game_minigun(game, mut rows)
         let _ = game_events(game, mut rows)
         let _ = game_config(mut numbers)
         let _ = rank_info(0, mut numbers)

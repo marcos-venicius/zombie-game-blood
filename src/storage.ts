@@ -1,20 +1,48 @@
+import type { Progress } from './sim';
+
 const KEY = 'zombie-game-blood:v1';
 
-export interface MatchResult {
+/** A match in progress. It goes on from the start of `phase`, on the same map. */
+export interface SavedMatch extends Progress {
+  phase: number;
+  seed: number;
   phasesCleared: number;
-  rankedKills: number;
 }
 
 export interface Save {
   pr: number;
   bestScore: number;
   bestPhase: number;
-  /** A match in progress. Still here on load means the page was closed mid-match, and it gets settled then. */
-  pending: MatchResult | null;
+  /** From 0 to 1. */
+  volume: number;
+  music: number;
+  /** Still here on load means the page was closed mid-match. With no health left, the match is only waiting to be settled. */
+  pending: SavedMatch | null;
 }
 
 const count = (v: unknown, max = 2 ** 32 - 1) =>
   typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(max, Math.floor(v))) : 0;
+
+const amount = (v: unknown, max: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(max, v)) : 0);
+
+const level = (v: unknown, otherwise: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : otherwise);
+
+const readMatch = (raw: any): SavedMatch => ({
+  phase: Math.max(1, count(raw.phase, 9999)),
+  seed: count(raw.seed),
+  phasesCleared: count(raw.phasesCleared),
+  hp: amount(raw.hp, 100),
+  bombCooldown: amount(raw.bombCooldown, 60),
+  score: count(raw.score, Number.MAX_SAFE_INTEGER),
+  kills: count(raw.kills),
+  rankedKills: count(raw.rankedKills),
+  phaseKills: count(raw.phaseKills),
+  medkits: count(raw.medkits),
+  medkitIn: amount(raw.medkitIn, 60),
+  fury: amount(raw.fury, 1e6),
+  minigunsTaken: count(raw.minigunsTaken),
+  minigun: count(raw.minigun),
+});
 
 export function loadSave(): Save {
   let raw: any = null;
@@ -27,9 +55,9 @@ export function loadSave(): Save {
     pr: count(raw?.pr, 3000),
     bestScore: count(raw?.bestScore, Number.MAX_SAFE_INTEGER),
     bestPhase: count(raw?.bestPhase),
-    pending: raw?.pending
-      ? { phasesCleared: count(raw.pending.phasesCleared), rankedKills: count(raw.pending.rankedKills) }
-      : null,
+    volume: level(raw?.volume, 0.8),
+    music: level(raw?.music, 0.7),
+    pending: raw?.pending ? readMatch(raw.pending) : null,
   };
 }
 
@@ -37,6 +65,6 @@ export function writeSave(save: Save): void {
   try {
     localStorage.setItem(KEY, JSON.stringify(save));
   } catch {
-    // Storage blocked: the rank lasts until the page closes.
+    // Storage blocked: the progress lasts until the page closes.
   }
 }

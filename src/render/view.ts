@@ -1,11 +1,25 @@
 import * as THREE from 'three';
-import { KINDS, type Block, type Config, type Sim, type SimEvent, type State, type ZombieKind } from '../sim';
+import { KINDS, type Block, type Config, type Item, type Sim, type SimEvent, type State, type ZombieKind } from '../sim';
+import { isNight } from '../phase';
 import { HordeMesh } from './horde';
-import { createBombModel, type Assets } from './models';
+import { createBombModel, createMedkitModel, createMinigunItem, createMinigunModel, type Assets, type ItemModel } from './models';
 import { Particles } from './particles';
 import { StreetBuilder } from './street';
 
 const CAMERA_OFFSET = new THREE.Vector3(0, 27, 12);
+/** The soldier walks freely around the center of the screen. The camera only moves when they leave this area, which is
+ * half of the way to the sides of any window, and these meters towards the top and the bottom. */
+const FREE_SIDE = 0.5;
+/** Smaller, because the X is always that way and the player needs to see what comes. */
+const FREE_TOP = 4.5;
+const FREE_BOTTOM = 5.5;
+/** Where the camera ends up when the soldier dies: close, but high enough to see over the cars. */
+const DEATH_OFFSET = new THREE.Vector3(1.2, 6.6, 3.9);
+/** In the slowed time of a death. */
+const DEATH_SECONDS = 0.95;
+const FALL_SECONDS = 0.2;
+/** Who asks the system for less motion gets a fainter shake. */
+const SHAKE = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0.25 : 1;
 const MAX_BULLETS = 64;
 
 const matrix = new THREE.Matrix4();
@@ -20,10 +34,7 @@ const tint = (id: number, brightness: number) =>
   color.setRGB(0.84 + ((id * 7) % 11) * 0.03, 0.84 + ((id * 5) % 13) * 0.025, 0.82 + ((id * 3) % 7) * 0.04).multiplyScalar(brightness);
 
 /** What the blood, the bombs and the marks on the ground look like. */
-const PALETTE = { zone: 0xd8432b, blood: 0x5e1512, sparks: 0xffd9a0, bullet: 0xffe2a0, bomb: 0x1c1d1c };
-
-/** Every third phase is at night. */
-const isNight = (phase: number) => phase % 3 === 0;
+const PALETTE = { zone: 0xd8432b, blood: 0x5e1512, sparks: 0xffd9a0, bullet: 0xffe2a0, heavyBullet: 0xff9a3c, brass: 0xd8a441, bomb: 0x1c1d1c };
 
 const LIGHTS = {
   day: { sky: 0xdfe7ee, ground: 0x8d8271, ambient: 1.75, sun: 0xfff0d6, sunPower: 2.9, outside: 0x55524c, exposure: 1.25 },
@@ -98,6 +109,12 @@ export class View {
   private readonly hordes = {} as Record<ZombieKind, HordeMesh>;
   private readonly bullets: THREE.InstancedMesh;
   private readonly bombs: { model: THREE.Object3D; marker: THREE.Mesh }[] = [];
+  private readonly medkits: ItemModel[] = [];
+  private readonly minigunItem: ItemModel[] = [];
+  /** The one in the soldier's hands. */
+  private readonly minigun = createMinigunModel();
+  /** Turns per second of its barrels. */
+  private spin = 0;
   private readonly blasts: Blast[] = [];
   private readonly puff = puffTexture();
   private readonly particles = new Particles();
@@ -107,10 +124,18 @@ export class View {
   private arena = new THREE.Group();
   private readonly raycaster = new THREE.Raycaster();
   private readonly plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-  private readonly focus = new THREE.Vector3();
+  /** Ground point at the center of the screen. */
+  readonly focus = new THREE.Vector3();
   private readonly frustum = new THREE.Frustum();
   private readonly bubble = new THREE.Sphere(new THREE.Vector3(), MARGIN);
+  /** How far the camera is thrown around, in meters. */
   private shake = 0;
+  /** From 0 to 1, how much of the way to the dead soldier the camera has gone. */
+  private closeUp = 0;
+  /** From 0 to 1, from standing to lying dead, and the way the soldier faces while falling backwards. */
+  private fall = 0;
+  private fallYaw = 0;
+  private blocks: Block[] = [];
   private time = 0;
   /** Share of the full resolution in use, lowered when the computer can't keep up. */
   private quality = 1;
@@ -166,6 +191,7 @@ export class View {
     );
     this.scene.add(this.ring);
 
+    assets.soldier.root.add(this.minigun.root);
     this.hipsPose.copy(assets.soldier.hips.quaternion);
     this.spinePose.copy(assets.soldier.spine.quaternion);
     this.resize();
@@ -222,6 +248,8 @@ export class View {
     this.flare.position.set(goal.x, 1.6, goal.z);
     this.zone.position.set(goal.x, 0, goal.z);
     this.focus.set(player.x, 0, player.z);
+    this.closeUp = this.shake = this.fall = 0;
+    this.blocks = blocks;
   }
 
   /** World point under a screen position, at a given height. */
@@ -251,22 +279,23 @@ export class View {
     const px = lerp(player.prevX, player.x, alpha);
     const pz = lerp(player.prevZ, player.z, alpha);
     this.drawSoldier(state, px, pz, dt);
-    this.drawBullets(sim);
+    this.drawBullets(sim, state.minigun > 0);
     this.drawBombs(sim);
+    this.drawItems(this.medkits, sim.medkits(), createMedkitModel);
+    const minigun = sim.minigun();
+    this.drawItems(this.minigunItem, minigun ? [minigun] : [], createMinigunItem);
     this.drawBlasts(dt);
     this.particles.update(dt);
     this.flash.intensity *= Math.exp(-dt * (this.flash.intensity > 60 ? 9 : 30));
 
     this.zoneFill.scale.setScalar(Math.max(0.001, state.held / state.holdSeconds));
 
-    this.focus.x += (px - this.focus.x) * (1 - Math.exp(-dt * 10));
-    this.focus.z += (pz - this.focus.z) * (1 - Math.exp(-dt * 10));
-    this.shake *= Math.exp(-dt * 7);
-    const shake = () => (Math.random() - 0.5) * this.shake;
-    this.camera.position.copy(this.focus).add(CAMERA_OFFSET);
+    this.follow(state.status === 'dead', px, pz, dt);
+    this.shake *= Math.exp(-dt * 5);
+    if (state.status === 'dead') this.closeUp = Math.min(1, this.closeUp + dt / DEATH_SECONDS);
+    this.camera.position.copy(this.focus).add(position.lerpVectors(CAMERA_OFFSET, DEATH_OFFSET, THREE.MathUtils.smootherstep(this.closeUp, 0, 1)));
     this.camera.lookAt(this.focus);
-    this.camera.position.x += shake();
-    this.camera.position.z += shake();
+    this.shakeCamera();
     this.camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(matrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
     this.drawHorde(sim, alpha, dt);
@@ -276,6 +305,30 @@ export class View {
     if (this.night) this.moveLights(player.yaw, px, pz);
 
     this.renderer.render(this.scene, this.camera);
+  }
+
+  private follow(dead: boolean, x: number, z: number, dt: number): void {
+    const { focus, camera } = this;
+    const target = position.copy(focus);
+    if (dead) {
+      // The dead soldier lies behind the spot where they stood.
+      target.set(x - Math.sin(this.fallYaw) * 0.9, 0, z - Math.cos(this.fallYaw) * 0.9);
+    } else {
+      const side = FREE_SIDE * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * CAMERA_OFFSET.length() * camera.aspect;
+      target.x = THREE.MathUtils.clamp(focus.x, x - side, x + side);
+      target.z = THREE.MathUtils.clamp(focus.z, z - FREE_BOTTOM, z + FREE_TOP);
+    }
+    focus.lerp(target, 1 - Math.exp(-dt * (dead ? 10 : 7)));
+  }
+
+  /** Waves that never line up feel like a blow; pure random numbers feel like static. */
+  private shakeCamera(): void {
+    // Closer, the same movement looks larger.
+    const force = this.shake * SHAKE * (1 - 0.6 * this.closeUp);
+    const t = this.time * 60;
+    this.camera.position.x += force * (Math.sin(t * 0.9) + Math.sin(t * 0.53 + 1)) * 0.5;
+    this.camera.position.z += force * (Math.sin(t * 0.77 + 2) + Math.sin(t * 0.61)) * 0.5;
+    this.camera.rotateZ(force * Math.sin(t * 0.47 + 4) * 0.022);
   }
 
   private moveLights(yaw: number, x: number, z: number): void {
@@ -290,13 +343,18 @@ export class View {
   }
 
   /** The body aims at the mouse while the legs follow the way it walks. */
-  private drawSoldier({ player, status }: State, x: number, z: number, dt: number): void {
+  private drawSoldier({ player, status, minigun }: State, x: number, z: number, dt: number): void {
     const { root, scene, mixer, action, gun, hand, hips, spine, rest } = this.assets.soldier;
     const dead = status === 'dead';
-    root.position.set(x, dead ? 0.3 : 0, z);
+    if (dead && this.fall === 0) this.fallYaw = this.roomToFall(player);
+    this.fall = dead ? Math.min(1, this.fall + dt / FALL_SECONDS + 0.001) : 0;
+    // Falls faster and faster, as bodies do.
+    const fall = this.fall ** 2;
+    root.position.set(x, 0.3 * fall, z);
     this.ring.position.set(x, 0.05, z);
     this.ring.visible = !dead;
-    root.rotation.set(dead ? -Math.PI / 2 : 0, player.yaw, 0, 'YXZ');
+    const turnLeft = Math.atan2(Math.sin(this.fallYaw - player.yaw), Math.cos(this.fallYaw - player.yaw));
+    root.rotation.set((-Math.PI / 2) * fall, player.yaw + turnLeft * this.fall, 0, 'YXZ');
     const dx = player.x - player.prevX;
     const dz = player.z - player.prevZ;
     const moved = Math.hypot(dx, dz);
@@ -335,17 +393,44 @@ export class View {
     scene.updateMatrixWorld(true);
     root.worldToLocal(hand.getWorldPosition(position));
     gun.position.set(position.x, position.y, position.z + 0.05);
+    gun.visible = minigun <= 0;
+    this.minigun.root.visible = !gun.visible;
+    this.minigun.root.position.copy(gun.position);
+    this.minigun.barrels.rotation.z += this.spin * Math.PI * 2 * dt;
+    this.spin *= Math.exp(-dt * 2);
+  }
+
+  /** The facing closest to the current one that leaves room behind for the body, away from cars and barriers. */
+  private roomToFall({ x, z, yaw }: State['player']): number {
+    const { height } = this.config.player;
+    const free = (angle: number) =>
+      [0.35, 0.7, 1].every((part) => {
+        const px = x - Math.sin(angle) * height * part;
+        const pz = z - Math.cos(angle) * height * part;
+        return this.blocks.every((b) => Math.abs(px - b.x) > b.width / 2 + 0.3 || Math.abs(pz - b.z) > b.depth / 2 + 0.3);
+      });
+    for (let i = 0; i < 16; i++) {
+      const angle = yaw + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * (Math.PI / 8);
+      if (free(angle)) return angle;
+    }
+    return yaw;
   }
 
   private consumeEvents(events: SimEvent[]): void {
     for (const e of events) {
       switch (e.type) {
         case 'shot':
+          if (e.heavy) {
+            this.spin = 9;
+            this.shake = Math.max(this.shake, 0.16);
+            // An empty case, thrown to the right of the soldier.
+            this.particles.burst(1, e.x - e.dz * 0.4, 1.2, e.z + e.dx * 0.4, PALETTE.brass, { speed: 2.5, up: 4, size: 0.12, life: 0.7, gravity: 14 });
+          }
           // A shot must not put out the light of an explosion.
           if (this.flash.intensity > 60) break;
           this.flash.distance = 9;
           this.flash.position.set(e.x + e.dx * 1.3, 1.3, e.z + e.dz * 1.3);
-          this.flash.intensity = this.night ? 45 : 16;
+          this.flash.intensity = (this.night ? 45 : 16) * (e.heavy ? 1.3 : 1);
           break;
         case 'impact':
           this.particles.burst(e.flesh ? 3 : 4, e.x, this.config.gunHeight, e.z, e.flesh ? PALETTE.blood : PALETTE.sparks, { speed: 4, up: 3, size: e.flesh ? 0.11 : 0.07, life: 0.35, gravity: 14 });
@@ -357,10 +442,25 @@ export class View {
           this.explode(e.x, e.z);
           this.particles.burst(40, e.x, 0.6, e.z, 0xffa04a, { speed: 13, up: 11, size: 0.13, life: 0.8, gravity: 18 });
           this.particles.burst(24, e.x, 0.6, e.z, 0x2c2925, { speed: 8, up: 9, size: 0.24, life: 1.1, gravity: 18 });
-          this.shake = 1.4;
+          this.shake = Math.max(this.shake, 2.2 / (1 + (Math.hypot(e.x - this.focus.x, e.z - this.focus.z) / 14) ** 2));
           break;
         case 'hurt':
-          this.shake = Math.max(this.shake, 0.4);
+          this.shake = Math.max(this.shake, 0.8);
+          break;
+        case 'pickup':
+          this.particles.burst(14, e.x, 1.1, e.z, 0x8dffae, { speed: 3.5, up: 4, size: 0.1, life: 0.6, gravity: 7 });
+          break;
+        case 'armed':
+          this.particles.burst(24, e.x, 1.1, e.z, 0xffb545, { speed: 4.5, up: 5, size: 0.12, life: 0.7, gravity: 8 });
+          break;
+        case 'broke':
+          // Pieces of barrel and casing.
+          this.particles.burst(16, e.x, 1.2, e.z, 0x4a4f54, { speed: 3.5, up: 5, size: 0.24, life: 1.1, gravity: 13 });
+          this.particles.burst(10, e.x, 1.2, e.z, PALETTE.sparks, { speed: 5, up: 5, size: 0.08, life: 0.5, gravity: 12 });
+          this.shake = Math.max(this.shake, 0.5);
+          break;
+        case 'heal':
+          this.particles.burst(26, e.x, 0.4, e.z, 0x8dffae, { speed: 1.6, up: 5, size: 0.12, life: 0.9, gravity: 2 });
       }
     }
   }
@@ -393,7 +493,9 @@ export class View {
     for (const kind of KINDS) this.hordes[kind].end();
   }
 
-  private drawBullets(sim: Sim): void {
+  private drawBullets(sim: Sim, heavy: boolean): void {
+    (this.bullets.material as THREE.MeshBasicMaterial).color.setHex(heavy ? PALETTE.heavyBullet : PALETTE.bullet);
+    scale.set(heavy ? 1.7 : 1, 1, heavy ? 1.5 : 1);
     const bullets = sim.bullets();
     const count = Math.min(MAX_BULLETS, bullets.length);
     for (let i = 0; i < count; i++) {
@@ -401,8 +503,27 @@ export class View {
       rotation.setFromEuler(euler.set(0, Math.atan2(b.dx, b.dz), 0));
       this.bullets.setMatrixAt(i, matrix.compose(position.set(b.x, this.config.gunHeight, b.z), rotation, scale));
     }
+    scale.setScalar(1);
     this.bullets.count = count;
     this.bullets.instanceMatrix.needsUpdate = true;
+  }
+
+  /** They float and turn, and blink when about to go away. */
+  private drawItems(models: ItemModel[], items: Item[], create: () => ItemModel): void {
+    while (models.length < items.length) {
+      const model = create();
+      this.scene.add(model.root);
+      models.push(model);
+    }
+    models.forEach(({ root, item }, i) => {
+      const at = items[i];
+      root.visible = !!at && (at.timeLeft > 6 || Math.sin(at.timeLeft * 12) > -0.4);
+      if (!at) return;
+      root.position.set(at.x, 0, at.z);
+      item.position.y = 1.15 + Math.sin(this.time * 2.6 + at.x) * 0.2;
+      // Leans to the camera, so its top is always seen.
+      item.rotation.set(0.35, this.time * 1.5, 0);
+    });
   }
 
   private drawBombs(sim: Sim): void {

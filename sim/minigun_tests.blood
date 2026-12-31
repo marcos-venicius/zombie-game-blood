@@ -1,0 +1,85 @@
+namespace zombie.minigun_tests
+
+/// A match where nothing gets in the way.
+fn quiet(seed: u32) -> zombie.Sim {
+    let s = zombie.Sim.new(1, seed, zombie.Totals {})
+    s.level.target_alive = 0
+    s.zombies.clear()
+    s.totals.medkit_in = 9999.0
+    s
+}
+
+fn still() -> zombie.Input { zombie.Input { aim: zombie.Point { x: 0.0, z: 0.0 } } }
+
+/// A zombie at some distance from the player, towards the X.
+fn place(mut s: zombie.Sim, distance: f64) {
+    assert s.spawn(.Common)
+    let i = s.zombies.len() - 1
+    s.zombies[i].body.x = s.player.body.x
+    s.zombies[i].body.z = s.player.body.z - distance
+}
+
+/// Fires for some seconds and counts the shots, by kind.
+fn fire(mut s: zombie.Sim, seconds: f64) -> (u32, u32) {
+    let light: u32 = 0
+    let heavy: u32 = 0
+    s.events.clear()
+    for _ in 0..(seconds / zombie.STEP).round().to_u64() { s.step(zombie.Input { firing: true, ..still() }) }
+    for e in s.events {
+        if e is .Shot(_, _, h) { if h { heavy += 1 } else { light += 1 } }
+    }
+    (light, heavy)
+}
+
+test "every kill adds fury, and a hit takes half" {
+    let s = quiet(3)
+    place(mut s, 5.0)
+    s.zombies[0].hp = 1.0
+    let at = s.zombies[0].body.at()
+    for _ in 0..40u64 { s.step(zombie.Input { firing: true, aim: at }) }
+    assert s.zombies.len() == 0 && s.totals.fury == 1.0
+    s.totals.fury = 20.0
+    place(mut s, 0.9)
+    s.step(still())
+    assert s.totals.hp < zombie.PLAYER_HP && s.totals.fury == 10.0
+}
+
+test "a full bar drops a minigun, which goes away if nobody takes it" {
+    for seed in 0..20u32 {
+        let s = quiet(seed * 17 + 1)
+        s.totals.fury = 24.0
+        s.step(still())
+        assert s.minigun_drop is .None
+        s.totals.fury = 25.0
+        s.step(still())
+        let .Some(drop) = s.minigun_drop else {
+            assert false
+            continue
+        }
+        let distance = drop.at.distance(s.player.body.at())
+        assert distance > zombie.MINIGUN_NEAREST - 1.0 && distance < zombie.MINIGUN_FARTHEST + 1.0
+        for _ in 0..((zombie.MINIGUN_WAITS + 0.1) / zombie.STEP).to_u64() { s.step(still()) }
+        assert s.minigun_drop is .None && s.totals.fury == 0.0
+        assert s.totals.fury_needed() == zombie.FURY_FIRST
+    }
+}
+
+test "the minigun shoots faster, breaks when it runs out and makes the next one dearer" {
+    let s = quiet(3)
+    assert fire(mut s, 2.0) == (24, 0)
+    s.totals.fury = 25.0
+    s.minigun_drop = .Some(zombie.Item { at: s.player.body.at(), time_left: 9.0 })
+    s.step(still())
+    assert s.totals.minigun == zombie.MINIGUN_SHOTS && s.totals.fury == 0.0
+    assert s.totals.fury_needed() == zombie.FURY_FIRST + zombie.FURY_MORE
+    // Only shooting wears it out.
+    for _ in 0..600u64 { s.step(still()) }
+    assert s.totals.minigun == zombie.MINIGUN_SHOTS
+    assert fire(mut s, 2.0) == (0, 50)
+    assert fire(mut s, 11.0).1 == zombie.MINIGUN_SHOTS - 50
+    assert s.totals.minigun == 0
+    let broke: u32 = 0
+    for e in s.events { if e is .MinigunBroke(_) { broke += 1 } }
+    assert broke == 1
+    assert fire(mut s, 1.0) == (12, 0)
+}

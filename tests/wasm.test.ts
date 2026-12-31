@@ -4,7 +4,7 @@ import { loadRules, type SimInput } from '../src/sim';
 
 // The rules have their own tests, in Blood. These check the bridge: that each number arrives in the right place.
 const rules = await loadRules(readFileSync(new URL('../src/zombie.wasm', import.meta.url)));
-const still: SimInput = { moveX: 0, moveZ: 0, aimX: 0, aimZ: 0, firing: false, bomb: null };
+const still: SimInput = { moveX: 0, moveZ: 0, aimX: 0, aimZ: 0, firing: false, bomb: null, heal: false, camera: { x: 0, z: 0 } };
 
 it('reads the configuration and the ranking', () => {
   expect(rules.config.step).toBeCloseTo(1 / 60);
@@ -34,6 +34,50 @@ it('plays: moves, shoots, bombs and reports it all', () => {
   sim.enterPhase(4, 9);
   expect(sim.state()).toMatchObject({ phase: 4, holdSeconds: 13, phasesCleared: 3 });
   sim.free();
+});
+
+it('continues a saved match on the same map', () => {
+  const saved = { hp: 42.5, bombCooldown: 3, score: 5_000_000_000, kills: 640, rankedKills: 500, phaseKills: 199, medkits: 2, medkitIn: 1.5, fury: 12.5, minigunsTaken: 2, minigun: 0 };
+  const first = rules.newMatch(4, 77);
+  const map = first.blocks();
+  first.free();
+  const sim = rules.newMatch(4, 77, saved);
+  expect(sim.state()).toMatchObject({ ...saved, phase: 4, status: 'running', phasesCleared: 3, held: 0 });
+  expect(sim.blocks()).toEqual(map);
+  sim.step({ ...still, heal: true });
+  expect(sim.state()).toMatchObject({ hp: 42.5, medkits: 2, healing: rules.config.medkit.use });
+  expect(sim.takeEvents().map((e) => e.type)).toEqual(['bandage']);
+  for (let i = 0; i < 100; i++) sim.step(still);
+  expect(sim.state()).toMatchObject({ medkits: 1, healing: 0 });
+  expect(sim.takeEvents().some((e) => e.type === 'heal')).toBe(true);
+  expect(sim.medkits()[0].timeLeft).toBeGreaterThan(39);
+  sim.free();
+});
+
+it('takes the totals to the next phase', () => {
+  const saved = { hp: 42.5, bombCooldown: 3, score: 90, kills: 9, rankedKills: 9, phaseKills: 9, medkits: 2, medkitIn: 12.5, fury: 7, minigunsTaken: 1, minigun: 5 };
+  const sim = rules.newMatch(4, 77, saved);
+  sim.enterPhase(5, 1);
+  expect(sim.state()).toMatchObject({ ...saved, phaseKills: 0 });
+  sim.free();
+});
+
+it('drops a minigun, hands it over and shoots with it', () => {
+  const full = { hp: 100, bombCooldown: 0, score: 0, kills: 0, rankedKills: 0, phaseKills: 0, medkits: 0, medkitIn: 20, fury: 55, minigunsTaken: 2, minigun: 0 };
+  const waiting = rules.newMatch(1, 7, full);
+  waiting.step(still);
+  expect(waiting.state()).toMatchObject({ fury: 55, furyNeeded: 55 });
+  expect(waiting.minigun()!.timeLeft).toBeCloseTo(20);
+  expect(waiting.takeEvents().map((e) => e.type)).toEqual(['landed']);
+  waiting.free();
+  const armed = rules.newMatch(1, 7, { ...full, fury: 0, minigun: 5 });
+  armed.step({ ...still, firing: true });
+  expect(armed.takeEvents()[0]).toMatchObject({ type: 'shot', heavy: true });
+  expect(armed.state().minigun).toBe(4);
+  for (let i = 0; i < 12; i++) armed.step({ ...still, firing: true });
+  expect(armed.takeEvents().some((e) => e.type === 'broke')).toBe(true);
+  expect(armed.state().minigun).toBe(0);
+  armed.free();
 });
 
 it('keeps 300 zombies well under the 16 ms of a frame', () => {

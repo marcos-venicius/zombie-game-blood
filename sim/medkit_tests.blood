@@ -1,0 +1,86 @@
+namespace zombie.medkit_tests
+
+/// A match where nothing gets in the way.
+fn quiet(phase: u32, seed: u32) -> zombie.Sim {
+    let s = zombie.Sim.new(phase, seed, zombie.Totals {})
+    s.level.target_alive = 0
+    s.zombies.clear()
+    s
+}
+
+fn still() -> zombie.Input { zombie.Input { aim: zombie.Point { x: 0.0, z: 0.0 } } }
+
+fn run(mut s: zombie.Sim, seconds: f64) {
+    for _ in 0..(seconds / zombie.STEP).to_u64() { s.step(still()) }
+}
+
+fn shots(s: zombie.Sim) -> u32 {
+    let count: u32 = 0
+    for e in s.events { if e is .Shot(_, _, _) { count += 1 } }
+    count
+}
+
+test "medkits appear near the player, in the open, and go away" {
+    for seed in 0..40u32 {
+        let s = quiet(1 + seed % 12, seed * 31 + 1)
+        run(mut s, zombie.MEDKIT_FIRST - 0.5)
+        assert s.medkits.len() == 0
+        run(mut s, 1.0)
+        assert s.medkits.len() == 1
+        let at = s.medkits[0].at
+        let distance = at.distance(s.player.body.at())
+        assert distance > zombie.MEDKIT_NEAREST - 1.0 && distance < zombie.MEDKIT_FARTHEST + 1.0
+        assert s.map.cells[s.map.cell_of(at).to_u64()] == 0
+    }
+    let s = quiet(1, 3)
+    for _ in 0..200u64 {
+        run(mut s, 1.0)
+        assert s.medkits.len() <= zombie.MEDKITS_ON_MAP
+    }
+}
+
+test "touching a medkit keeps it, up to the limit" {
+    let s = quiet(1, 3)
+    for n in 0..zombie.MEDKITS_CARRIED + 1 {
+        s.medkits.clear()
+        s.medkits.push(zombie.Item { at: s.player.body.at(), time_left: 9.0 })
+        s.step(still())
+        assert s.totals.medkits == std.num.min(n + 1, zombie.MEDKITS_CARRIED)
+    }
+    assert s.medkits.len() == 1
+}
+
+test "a medkit heals only when it helps" {
+    let s = quiet(1, 3)
+    let use_it = zombie.Input { heal: true, ..still() }
+    s.totals.medkits = 2
+    s.step(use_it)
+    assert s.healing == 0.0 && s.totals.medkits == 2
+    s.totals.hp = 30.0
+    s.step(use_it)
+    run(mut s, zombie.MEDKIT_USE - 0.1)
+    assert s.totals.hp == 30.0 && s.totals.medkits == 2
+    run(mut s, 0.2)
+    assert s.totals.hp == 30.0 + zombie.MEDKIT_HEAL && s.totals.medkits == 1 && s.healing == 0.0
+    s.totals.hp = 90.0
+    s.step(use_it)
+    run(mut s, zombie.MEDKIT_USE + 0.1)
+    assert s.totals.hp == zombie.PLAYER_HP && s.totals.medkits == 0
+    s.totals.hp = 50.0
+    s.step(use_it)
+    assert s.healing == 0.0
+}
+
+test "the player can't shoot while using a medkit, but can walk" {
+    let s = quiet(1, 3)
+    s.totals.medkits = 1
+    s.totals.hp = 30.0
+    let fire = zombie.Input { firing: true, move_z: -1.0, ..still() }
+    let before = s.player.body.z
+    s.step(zombie.Input { heal: true, ..fire })
+    for _ in 0..80u64 { s.step(fire) }
+    assert s.healing > 0.0 && shots(s) == 0
+    assert s.player.body.z < before - 1.0
+    for _ in 0..20u64 { s.step(fire) }
+    assert s.totals.hp == 30.0 + zombie.MEDKIT_HEAL && shots(s) > 0
+}

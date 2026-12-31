@@ -22,6 +22,21 @@ test "no zombie appears where the player can see it" {
     assert visible == 0
 }
 
+test "no zombie appears where the camera looks, even away from the player" {
+    let s = zombie.Sim.new(20, 5, zombie.Totals {})
+    let player = s.player.body.at()
+    let camera = zombie.Point { x: player.x + 12.0, z: player.z - 7.0 }
+    s.step(zombie.Input { camera: .Some(camera), ..still() })
+    s.zombies.clear()
+    while s.zombies.len() < zombie.MAX_ALIVE { assert s.spawn(.Common) }
+    let wrong: u64 = 0
+    for z in s.zombies {
+        let at = z.body.at()
+        if zombie.on_screen(camera, at) || at.distance(player) < zombie.MIN_SPAWN_DISTANCE { wrong += 1 }
+    }
+    assert wrong == 0
+}
+
 test "every kind of zombie gets around the obstacles" (seed: u64) {
     let s = zombie.Sim.new(5, (seed.to_u32() + 1) * 101, zombie.Totals {})
     s.level.target_alive = 0

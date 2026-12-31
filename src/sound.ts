@@ -1,0 +1,323 @@
+import type { Config, Point, Sim, SimEvent, State, Zombie, ZombieKind } from './sim';
+import { isNight } from './phase';
+
+/** To change a sound, replace its file in src/assets/sounds. */
+const FILES = import.meta.glob<string>('./assets/sounds/*.mp3', { eager: true, query: '?url', import: 'default' });
+
+/** Loudness of each sound, how many copies may play at once and the shortest time between two, in seconds. */
+const SOUNDS = {
+  shot: { files: ['shot1', 'shot2'], gain: 0.34, voices: 6, gap: 0.03 },
+  heavy: { files: ['heavy'], gain: 0.42, voices: 8, gap: 0.03 },
+  landed: { files: ['landed'], gain: 0.7, voices: 1, gap: 1 },
+  armed: { files: ['armed'], gain: 0.8, voices: 1, gap: 1 },
+  broke: { files: ['broke'], gain: 0.9, voices: 1, gap: 1 },
+  flesh: { files: ['flesh'], gain: 0.3, voices: 4, gap: 0.05 },
+  ricochet: { files: ['ricochet'], gain: 0.16, voices: 3, gap: 0.08 },
+  fall: { files: ['fall'], gain: 0.32, voices: 5, gap: 0.05 },
+  explosion: { files: ['explosion'], gain: 1, voices: 3, gap: 0.1 },
+  whistle: { files: ['whistle'], gain: 0.22, voices: 2, gap: 0.1 },
+  step: { files: ['step1', 'step2', 'step3'], gain: 0.16, voices: 3, gap: 0.1 },
+  stomp: { files: ['stomp'], gain: 0.5, voices: 3, gap: 0.2 },
+  hurt: { files: ['hurt'], gain: 0.5, voices: 1, gap: 0.7 },
+  heartbeat: { files: ['heartbeat'], gain: 0.7, voices: 2, gap: 0.3 },
+  ready: { files: ['ready'], gain: 0.4, voices: 1, gap: 0.3 },
+  pickup: { files: ['pickup'], gain: 0.6, voices: 2, gap: 0.1 },
+  bandage: { files: ['bandage'], gain: 0.7, voices: 1, gap: 0.3 },
+  heal: { files: ['heal'], gain: 0.6, voices: 1, gap: 0.3 },
+  zone: { files: ['zone'], gain: 0.12, voices: 1, gap: 1.5 },
+  tick: { files: ['tick'], gain: 0.3, voices: 8, gap: 0.03 },
+  click: { files: ['click'], gain: 0.4, voices: 2, gap: 0.05 },
+  levelup: { files: ['levelup'], gain: 0.7, voices: 2, gap: 0.2 },
+  rankup: { files: ['rankup'], gain: 0.9, voices: 1, gap: 0.5 },
+  leveldown: { files: ['leveldown'], gain: 0.7, voices: 1, gap: 0.5 },
+  cleared: { files: ['cleared'], gain: 0.5, voices: 1, gap: 1 },
+  death: { files: ['death'], gain: 0.7, voices: 1, gap: 1 },
+  common: { files: ['groan1', 'groan2'], gain: 0.34, voices: 4, gap: 0.2 },
+  runner: { files: ['runner'], gain: 0.24, voices: 2, gap: 0.6 },
+  tank: { files: ['tank'], gain: 0.55, voices: 2, gap: 1.2 },
+} satisfies Record<string, { files: string[]; gain: number; voices: number; gap: number }>;
+type Name = keyof typeof SOUNDS;
+/** The ones the menus use. */
+export type Cue = 'tick' | 'click' | 'levelup' | 'rankup' | 'leveldown';
+
+const MUSIC_GAIN = 0.75;
+/** Below this much life the heart is heard. */
+const LOW_HP = 30;
+
+/** Overall level. The limiter takes care of the peaks. */
+const BOOST = 2.2;
+const AMBIENCE_GAIN = 0.32;
+/** Seconds over which one copy of the ambience or music turns into the next. */
+const CROSSFADE = 3;
+/** A filter this high lets everything through. */
+const OPEN = 20000;
+/** Beyond this many meters a zombie is not heard. */
+const HEARING = 26;
+/** Meters walked per step. */
+const SOLDIER_STEP = 1.8;
+const TANK_STEP = 3.75;
+
+const attacks = new WeakMap<AudioBuffer, number>();
+
+/** Seconds of silence before the sound begins. MP3 files always gain some, and a late shot feels wrong. */
+function attackOf(buffer: AudioBuffer): number {
+  let at = attacks.get(buffer);
+  if (at === undefined) {
+    const first = buffer.getChannelData(0).findIndex((v) => Math.abs(v) > 0.01);
+    at = Math.max(0, first / buffer.sampleRate - 0.002);
+    attacks.set(buffer, at);
+  }
+  return at;
+}
+
+/** Repeats a recording by overlapping copies of it, so there is no gap or click where it starts over. */
+class Loop {
+  private readonly out: GainNode;
+  private next: number;
+
+  constructor(readonly name: string, private readonly buffer: AudioBuffer, bus: AudioNode, gain: number) {
+    this.out = bus.context.createGain();
+    this.out.gain.value = gain;
+    this.out.connect(bus);
+    this.next = bus.context.currentTime;
+    this.keepGoing();
+  }
+
+  /** Call often: starts the next copy when the current one is about to end. */
+  keepGoing(): void {
+    const { context } = this.out;
+    const now = context.currentTime;
+    if (now < this.next) return;
+    const source = context.createBufferSource();
+    source.buffer = this.buffer;
+    const fade = context.createGain();
+    const end = now + this.buffer.duration;
+    fade.gain.setValueAtTime(0, now);
+    fade.gain.linearRampToValueAtTime(1, now + CROSSFADE);
+    fade.gain.setValueAtTime(1, end - CROSSFADE);
+    fade.gain.linearRampToValueAtTime(0, end);
+    source.connect(fade).connect(this.out);
+    source.onended = () => fade.disconnect();
+    source.start();
+    // Up to half a second late is fine: the next copy still overlaps this one.
+    this.next = end - CROSSFADE;
+  }
+
+  fadeOut(): void {
+    this.out.gain.setTargetAtTime(0, this.out.context.currentTime, 0.8);
+    setTimeout(() => this.out.disconnect(), 6000);
+  }
+}
+
+/** Plays what happens in the simulation. Left and right follow the screen. */
+export class Sound {
+  private readonly context = new AudioContext();
+  private readonly master = this.context.createGain();
+  private readonly limiter = this.context.createDynamicsCompressor();
+  private readonly buffers = new Map<string, AudioBuffer>();
+  private readonly voices = {} as Record<Name, { playing: number; last: number }>;
+  /** What belongs to the match, silent while it is paused. */
+  private readonly world = this.context.createGain();
+  private readonly musicBus = this.context.createGain();
+  private readonly muffle = this.context.createBiquadFilter();
+  private ambience: Loop | null = null;
+  private music: Loop | null = null;
+  private track: 'menu' | 'match' = 'menu';
+  private untilBeat = 0;
+  private bombReady = true;
+  private inZone = false;
+  private heldSeconds = 0;
+  private walked = 0;
+  private stomped = 0;
+  private untilGroan = 1;
+  private bombs = 0;
+  private status: State['status'] = 'running';
+
+  constructor(private readonly config: Config, volume: number, music: number) {
+    // Keeps a burst of shots over an explosion from distorting.
+    this.limiter.threshold.value = -10;
+    this.limiter.ratio.value = 8;
+    this.limiter.attack.value = 0.002;
+    this.limiter.release.value = 0.15;
+    this.master.connect(this.limiter).connect(this.context.destination);
+    for (const name of Object.keys(SOUNDS) as Name[]) this.voices[name] = { playing: 0, last: -9 };
+    this.world.connect(this.master);
+    this.muffle.type = 'lowpass';
+    this.muffle.frequency.value = OPEN;
+    this.musicBus.connect(this.muffle).connect(this.limiter);
+    this.setVolume(volume);
+    this.setMusic(music);
+    void this.load();
+    setInterval(() => this.keepLooping(), 400);
+    // Browsers only allow sound after the first click or key.
+    const wake = () => void this.context.resume();
+    window.addEventListener('pointerdown', wake);
+    window.addEventListener('keydown', wake);
+    document.addEventListener('visibilitychange', () => void (document.hidden ? this.context.suspend() : this.context.resume()));
+  }
+
+  /** From 0 to 1. */
+  setVolume(volume: number): void {
+    // Squared, because the ear doesn't hear in a straight line.
+    this.master.gain.value = BOOST * volume ** 2;
+  }
+
+  setMusic(volume: number): void {
+    this.musicBus.gain.value = BOOST * MUSIC_GAIN * volume ** 2;
+  }
+
+  /** Chooses the music. The one playing fades away. */
+  playMusic(track: 'menu' | 'match'): void {
+    this.track = track;
+    this.keepLooping();
+  }
+
+  /** Pausing hides the match and muffles the music, as if heard from another room. */
+  setPaused(paused: boolean): void {
+    const now = this.context.currentTime;
+    this.world.gain.setTargetAtTime(paused ? 0 : 1, now, 0.05);
+    this.muffle.frequency.setTargetAtTime(paused ? 420 : OPEN, now, 0.15);
+  }
+
+  /** A sound of the menus. */
+  cue(name: Cue, rate = 1, gain = 1): void {
+    this.play(name, { pan: 0, gain }, rate, undefined, this.master);
+  }
+
+  /** Call once per frame while the match runs. */
+  update(sim: Sim, state: State, events: SimEvent[], dt: number): void {
+    const { player } = state;
+    this.ambience = this.changeLoop(this.ambience, isNight(state.phase) ? 'night' : 'day', this.world, AMBIENCE_GAIN);
+    for (const e of events) {
+      if (e.type === 'impact') this.play(e.flesh ? 'flesh' : 'ricochet', this.from(player, e));
+      else if (e.type === 'kill') this.play('fall', this.from(player, e), e.kind === 'tank' ? 0.6 : 1);
+      else if (e.type === 'explosion') this.play('explosion', this.from(player, e, 40));
+      else if (e.type === 'shot') this.play(e.heavy ? 'heavy' : 'shot');
+      else this.play(e.type);
+    }
+
+    const bombs = sim.bombs();
+    if (bombs.length > this.bombs) this.play('whistle', this.from(player, bombs[bombs.length - 1], 40), 1, this.config.bomb.fall);
+    this.bombs = bombs.length;
+
+    if (state.status !== this.status) {
+      if (state.status === 'cleared') this.play('cleared');
+      if (state.status === 'dead') this.play('death');
+      this.status = state.status;
+    }
+    if (state.status !== 'running') return;
+    this.playStatus(state, dt);
+
+    const speed = Math.hypot(player.x - player.prevX, player.z - player.prevZ) / this.config.step;
+    this.walked = speed > 0.5 ? this.walked + speed * dt : SOLDIER_STEP / 2;
+    if (this.walked > SOLDIER_STEP) {
+      this.walked -= SOLDIER_STEP;
+      this.play('step');
+    }
+    this.playZombies(sim.zombies(), player, dt);
+  }
+
+  private playStatus(state: State, dt: number): void {
+    const ready = state.bombCooldown <= 0;
+    if (ready && !this.bombReady) this.play('ready');
+    this.bombReady = ready;
+
+    if (state.inZone && !this.inZone) this.play('zone');
+    this.inZone = state.inZone;
+    // Each second held sounds higher than the last.
+    const held = Math.floor(state.held);
+    if (state.inZone && held > this.heldSeconds) this.play('tick', { pan: 0, gain: 0.8 }, 0.55 + (0.6 * held) / state.holdSeconds);
+    this.heldSeconds = held;
+
+    this.untilBeat -= dt;
+    if (state.hp > LOW_HP || this.untilBeat > 0) return;
+    this.untilBeat = 0.55 + (state.hp / LOW_HP) * 0.45;
+    this.play('heartbeat');
+  }
+
+  private playZombies(zombies: Zombie[], player: Point, dt: number): void {
+    const near: Zombie[] = [];
+    let tank: Zombie | undefined;
+    let tankAt = HEARING;
+    for (const z of zombies) {
+      const distance = Math.hypot(z.x - player.x, z.z - player.z);
+      if (distance > HEARING) continue;
+      near.push(z);
+      if (z.kind === 'tank' && distance < tankAt) [tank, tankAt] = [z, distance];
+    }
+    if (tank) {
+      this.stomped += tank.speed * dt;
+      if (this.stomped > TANK_STEP) {
+        this.stomped = 0;
+        this.play('stomp', this.from(player, tank));
+      }
+    }
+    this.untilGroan -= dt;
+    if (this.untilGroan > 0 || near.length === 0) return;
+    // The larger the horde, the more often one of them groans.
+    this.untilGroan = (0.5 + Math.random()) * Math.max(0.35, 2.4 / Math.sqrt(near.length));
+    const one = near[Math.floor(Math.random() * near.length)];
+    this.play(one.kind satisfies ZombieKind, this.from(player, one));
+  }
+
+  /** Side and loudness of something at `at`, heard by the player. */
+  private from(player: Point, at: Point, reach = 16): { pan: number; gain: number } {
+    const distance = Math.hypot(at.x - player.x, at.z - player.z);
+    return { pan: Math.max(-0.8, Math.min(0.8, (at.x - player.x) / 18)), gain: 1 / (1 + (distance / reach) ** 2 * 2) };
+  }
+
+  private play(name: Name, { pan, gain } = { pan: 0, gain: 1 }, rate = 1, seconds?: number, bus = this.world): void {
+    const sound = SOUNDS[name];
+    const voice = this.voices[name];
+    const now = this.context.currentTime;
+    const buffer = this.buffers.get(sound.files[Math.floor(Math.random() * sound.files.length)]);
+    // Sound still locked by the browser: starting now would pile everything up for later.
+    if (!buffer || this.context.state !== 'running' || voice.playing >= sound.voices || now - voice.last < sound.gap) return;
+    voice.playing++;
+    voice.last = now;
+    const source = this.context.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = seconds ? buffer.duration / seconds : rate * (bus === this.world ? 0.94 + Math.random() * 0.12 : 1);
+    const level = this.context.createGain();
+    level.gain.value = sound.gain * gain;
+    const side = this.context.createStereoPanner();
+    side.pan.value = pan;
+    source.connect(level).connect(side).connect(bus);
+    source.onended = () => {
+      voice.playing--;
+      side.disconnect();
+    };
+    source.start(0, attackOf(buffer));
+  }
+
+  private keepLooping(): void {
+    this.music = this.changeLoop(this.music, this.track, this.musicBus, 1);
+    this.ambience?.keepGoing();
+  }
+
+  /** The loop to play from now on: the same one, or a new one while the old fades. */
+  private changeLoop(playing: Loop | null, name: string, bus: AudioNode, gain: number): Loop | null {
+    if (playing?.name === name) {
+      playing.keepGoing();
+      return playing;
+    }
+    const buffer = this.buffers.get(name);
+    if (!buffer || this.context.state !== 'running') return playing;
+    playing?.fadeOut();
+    return new Loop(name, buffer, bus, gain);
+  }
+
+  /** The game doesn't wait for the sounds, nor stops without them. */
+  private async load(): Promise<void> {
+    await Promise.all(
+      Object.entries(FILES).map(async ([path, url]) => {
+        const name = path.slice(path.lastIndexOf('/') + 1, -'.mp3'.length);
+        try {
+          this.buffers.set(name, await this.context.decodeAudioData(await (await fetch(url)).arrayBuffer()));
+        } catch (error) {
+          console.warn(`Sound ${name} did not load`, error);
+        }
+      }),
+    );
+  }
+}

@@ -10,9 +10,13 @@ interface Exports {
   blood_alloc(bytes: number, align: number): number;
   game_new(phase: number, seed: number): bigint;
   game_enter_phase(game: bigint, phase: number, seed: number): number;
+  game_restore(
+    game: bigint, hp: number, bombCooldown: number, score: number, kills: number, rankedKills: number, phaseKills: number,
+    medkits: number, medkitIn: number, fury: number, minigunsTaken: number, minigun: number,
+  ): number;
   game_step(
     game: bigint, moveX: number, moveZ: number, aimX: number, aimZ: number,
-    firing: number, bomb: number, bombX: number, bombZ: number,
+    firing: number, bomb: number, bombX: number, bombZ: number, heal: number, cameraX: number, cameraZ: number,
   ): number;
   game_free(game: bigint): number;
   game_state(game: bigint, out: number, length: number): number;
@@ -21,6 +25,8 @@ interface Exports {
   game_corpses(game: bigint, out: number, length: number): number;
   game_bullets(game: bigint, out: number, length: number): number;
   game_bombs(game: bigint, out: number, length: number): number;
+  game_medkits(game: bigint, out: number, length: number): number;
+  game_minigun(game: bigint, out: number, length: number): number;
   game_events(game: bigint, out: number, length: number): number;
   game_config(out: number, length: number): number;
   rank_info(pr: number, out: number, length: number): number;
@@ -39,6 +45,29 @@ export interface SimInput {
   aimZ: number;
   firing: boolean;
   bomb: { x: number; z: number } | null;
+  /** Uses a medkit. */
+  heal: boolean;
+  /** Ground point at the center of the screen, so no zombie appears in sight. */
+  camera: { x: number; z: number };
+}
+
+/** What a match keeps when the page closes. */
+export interface Progress {
+  hp: number;
+  bombCooldown: number;
+  score: number;
+  kills: number;
+  rankedKills: number;
+  /** Kills of the current phase, because only the first ones of each phase count for the rank. */
+  phaseKills: number;
+  /** Medkits carried, and seconds until the next one appears on the map. */
+  medkits: number;
+  medkitIn: number;
+  /** Kills since the last minigun, less what the hits took. */
+  fury: number;
+  minigunsTaken: number;
+  /** Shots left in the minigun in hand, or 0 when holding the rifle. */
+  minigun: number;
 }
 
 export interface Point {
@@ -78,12 +107,24 @@ export interface Bomb extends Point {
   timeLeft: number;
 }
 
+/** A medkit or a minigun waiting on the map. */
+export interface Item extends Point {
+  timeLeft: number;
+}
+
 export type SimEvent =
-  | { type: 'shot'; x: number; z: number; dx: number; dz: number }
+  | { type: 'shot'; x: number; z: number; dx: number; dz: number; heavy: boolean }
   | { type: 'impact'; x: number; z: number; flesh: boolean }
   | { type: 'kill'; x: number; z: number; kind: ZombieKind }
   | { type: 'explosion'; x: number; z: number }
-  | { type: 'hurt' };
+  | { type: 'hurt' }
+  | { type: 'pickup'; x: number; z: number }
+  | { type: 'bandage'; x: number; z: number }
+  | { type: 'heal'; x: number; z: number }
+  /** The minigun landed on the map, was picked up, and fell apart. */
+  | { type: 'landed'; x: number; z: number }
+  | { type: 'armed'; x: number; z: number }
+  | { type: 'broke'; x: number; z: number };
 
 export interface RankInfo {
   /** 0 to 29. */
@@ -132,6 +173,8 @@ export async function loadRules(wasm: BufferSource) {
     maxCorpses: c[10],
     corpseSeconds: c[11],
     evaporateSeconds: c[12],
+    medkit: { carried: c[19], heal: c[20], use: c[21] },
+    minigunShots: c[22],
     zombies: {
       common: { radius: c[13], height: c[14] },
       runner: { radius: c[15], height: c[16] },
@@ -151,10 +194,11 @@ export async function loadRules(wasm: BufferSource) {
     return { phasePr, killPr, cost, newPr, delta: newPr - pr };
   };
 
-  /** Starts a match. Only one runs at a time, so free() the previous one first. */
-  const newMatch = (phase: number, seed: number) => {
+  /** Starts a match, or continues a saved one. Only one runs at a time, so free() the previous one first. */
+  const newMatch = (phase: number, seed: number, from?: Progress) => {
     const game = e.game_new(phase, seed);
     if (!game) throw new Error('No memory for the match');
+    if (from) e.game_restore(game, from.hp, from.bombCooldown, from.score, from.kills, from.rankedKills, from.phaseKills, from.medkits, from.medkitIn, from.fury, from.minigunsTaken, from.minigun);
 
     type List = (game: bigint, out: number, length: number) => number;
     const list = <T>(read: List, width: number, row: (v: Float32Array, at: number) => T): T[] => {
@@ -183,11 +227,20 @@ export async function loadRules(wasm: BufferSource) {
           size: s[16],
           goal: { x: s[17], z: s[18] },
           start: { x: s[19], z: s[20] },
+          phaseKills: s[21],
+          medkits: s[22],
+          medkitIn: s[23],
+          /** Seconds left to finish using a medkit, or 0. */
+          healing: s[24],
+          fury: s[25],
+          furyNeeded: s[26],
+          minigunsTaken: s[27],
+          minigun: s[28],
         };
       },
       step(i: SimInput): void {
         const { x, z } = i.bomb ?? { x: 0, z: 0 };
-        e.game_step(game, i.moveX, i.moveZ, i.aimX, i.aimZ, i.firing ? 1 : 0, i.bomb ? 1 : 0, x, z);
+        e.game_step(game, i.moveX, i.moveZ, i.aimX, i.aimZ, i.firing ? 1 : 0, i.bomb ? 1 : 0, x, z, i.heal ? 1 : 0, i.camera.x, i.camera.z);
       },
       enterPhase(phase: number, seed: number): void {
         e.game_enter_phase(game, phase, seed);
@@ -209,15 +262,24 @@ export async function loadRules(wasm: BufferSource) {
         })),
       bullets: () => list<Bullet>(e.game_bullets, 4, (v, a) => ({ x: v[a], z: v[a + 1], dx: v[a + 2], dz: v[a + 3] })),
       bombs: () => list<Bomb>(e.game_bombs, 3, (v, a) => ({ x: v[a], z: v[a + 1], timeLeft: v[a + 2] })),
+      medkits: () => list<Item>(e.game_medkits, 3, (v, a) => ({ x: v[a], z: v[a + 1], timeLeft: v[a + 2] })),
+      minigun: () => list<Item>(e.game_minigun, 3, (v, a) => ({ x: v[a], z: v[a + 1], timeLeft: v[a + 2] }))[0] as Item | undefined,
       /** What happened since the last call. */
       takeEvents: () =>
         list<SimEvent>(e.game_events, 5, (v, a) => {
           const at = { x: v[a + 1], z: v[a + 2] };
           switch (v[a]) {
-            case 0: return { type: 'shot', ...at, dx: v[a + 3], dz: v[a + 4] };
+            case 0:
+            case 8: return { type: 'shot', ...at, dx: v[a + 3], dz: v[a + 4], heavy: v[a] === 8 };
             case 1: return { type: 'impact', ...at, flesh: v[a + 3] === 1 };
             case 2: return { type: 'kill', ...at, kind: KINDS[v[a + 3]] };
             case 3: return { type: 'explosion', ...at };
+            case 5: return { type: 'pickup', ...at };
+            case 6: return { type: 'heal', ...at };
+            case 7: return { type: 'bandage', ...at };
+            case 9: return { type: 'landed', ...at };
+            case 10: return { type: 'armed', ...at };
+            case 11: return { type: 'broke', ...at };
             default: return { type: 'hurt' };
           }
         }),

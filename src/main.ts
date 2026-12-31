@@ -1,18 +1,24 @@
 import '@fontsource/barlow-condensed/500.css';
 import '@fontsource/barlow-condensed/700.css';
+import '@fontsource/saira-stencil-one';
 import './style.css';
 import { Input } from './input';
 import { loadAssets } from './render/models';
 import { View } from './render/view';
+import { Sound } from './sound';
 import { loadRules, type Sim, type State } from './sim';
-import { loadSave, writeSave } from './storage';
-import { Hud, Screens, showCrash } from './ui';
+import { loadSave, writeSave, type SavedMatch } from './storage';
+import { Hud, onCue, Screens, showCrash, type Volumes } from './ui';
 import wasmUrl from './zombie.wasm?url';
 
 type Mode = 'menu' | 'playing' | 'paused' | 'ending' | 'over';
 
 const PHASE_BREAK = 2.4;
-const DEATH_PAUSE = 1.6;
+const DEATH_PAUSE = 3.4;
+/** Time slows down while the camera goes to the dead soldier. */
+const DEATH_SPEED = 0.35;
+/** Seconds between saves of the match. Closing the page also saves, but a crash doesn't get to. */
+const SAVE_EVERY = 1;
 /** After a long stall, drop the lost time instead of trying to catch up. */
 const MAX_STEPS_PER_FRAME = 5;
 
@@ -32,6 +38,8 @@ const { rules, view } = await load().catch((error) => {
 const { config } = rules;
 const hud = new Hud(config);
 const save = loadSave();
+const sound = new Sound(config, save.volume, save.music);
+onCue((name, rate, gain) => sound.cue(name, rate, gain));
 const input = new Input(canvas, togglePause, pause);
 
 let mode: Mode = 'menu';
@@ -41,17 +49,21 @@ let state: State;
 /** Counts down after a phase is cleared or the player dies. */
 let breakLeft = 0;
 let accumulator = 0;
+let unsaved = 0;
+/** Makes the map of the current phase. */
+let seed = 0;
 let lastFrame = performance.now();
 
 let interrupted: number | null = null;
-if (save.pending) {
+if (save.pending && save.pending.hp <= 0) {
   const result = rules.settle(save.pr, save.pending.phasesCleared, save.pending.rankedKills);
   interrupted = result.delta;
   save.pr = result.newPr;
   save.pending = null;
   writeSave(save);
 }
-newMatch();
+if (save.pending) continueMatch(save.pending);
+else newMatch();
 showMenu();
 window.addEventListener('resize', () => view.resize());
 window.addEventListener('pagehide', () => {
@@ -61,12 +73,20 @@ requestAnimationFrame(frame);
 
 function newMatch(): void {
   sim?.free();
-  sim = rules.newMatch(1, randomSeed());
+  seed = randomSeed();
+  sim = rules.newMatch(1, seed);
+  showPhase();
+}
+
+function continueMatch(match: SavedMatch): void {
+  seed = match.seed;
+  sim = rules.newMatch(match.phase, seed, match);
   showPhase();
 }
 
 function enterPhase(phase: number): void {
-  sim.enterPhase(phase, randomSeed());
+  seed = randomSeed();
+  sim.enterPhase(phase, seed);
   showPhase();
 }
 
@@ -77,25 +97,47 @@ function showPhase(): void {
 }
 
 function keepPending(): void {
-  save.pending = { phasesCleared: state.phasesCleared, rankedKills: state.rankedKills };
+  const { hp, bombCooldown, score, kills, rankedKills, phaseKills, phasesCleared, medkits, medkitIn, fury, minigunsTaken, minigun } = state;
+  const totals = { hp, bombCooldown, score, kills, rankedKills, phasesCleared, medkits, medkitIn, fury, minigunsTaken, minigun };
+  // Between phases, the match goes on from the next one.
+  save.pending =
+    state.status === 'cleared'
+      ? { ...totals, phase: state.phase + 1, seed: randomSeed(), phaseKills: 0 }
+      : { ...totals, phase: state.phase, seed, phaseKills };
+  unsaved = 0;
+  writeSave(save);
+}
+
+function setVolume(which: keyof Volumes, value: number): void {
+  save[which] = value;
+  if (which === 'music') sound.setMusic(value);
+  else sound.setVolume(value);
   writeSave(save);
 }
 
 function showMenu(): void {
   mode = 'menu';
   hud.show(false);
-  Screens.menu(save, rules.rank(save.pr), interrupted, play);
+  sound.playMusic('menu');
+  Screens.menu(save, rules.rank(save.pr), interrupted, { play, resume: start, quit: endMatch }, setVolume);
   interrupted = null;
 }
 
 function play(): void {
   newMatch();
+  start();
+}
+
+/** Goes into the match that is ready, new or saved. */
+function start(): void {
+  sound.setPaused(false);
+  sound.playMusic('match');
   input.reset();
   mode = 'playing';
   keepPending();
   Screens.hide();
   hud.show(true);
-  hud.banner('Fase 1', 1400);
+  hud.phase(state.phase);
 }
 
 function togglePause(): void {
@@ -106,18 +148,21 @@ function togglePause(): void {
 function pause(): void {
   if (mode !== 'playing') return;
   mode = 'paused';
+  keepPending();
   input.reset();
-  Screens.pause(resume, endMatch);
+  sound.setPaused(true);
+  Screens.pause(save, resume, endMatch, setVolume);
 }
 
 function resume(): void {
+  sound.setPaused(false);
   mode = 'playing';
   input.reset();
   Screens.hide();
 }
 
 function endMatch(): void {
-  const before = rules.rank(save.pr);
+  const before = save.pr;
   const result = rules.settle(save.pr, state.phasesCleared, state.rankedKills);
   const record = state.score > save.bestScore;
   save.pr = result.newPr;
@@ -127,7 +172,9 @@ function endMatch(): void {
   writeSave(save);
   mode = 'over';
   hud.show(false);
-  Screens.over(state, before, rules.rank(save.pr), result, record, play, showMenu);
+  sound.setPaused(false);
+  sound.playMusic('menu');
+  Screens.over({ state, before, result, record, rankOf: rules.rank }, play, showMenu);
 }
 
 function step(): void {
@@ -135,8 +182,10 @@ function step(): void {
   const aim = view.pick(input.mouse.x, input.mouse.y, config.gunHeight);
   const bomb = input.bombClick && view.pick(input.bombClick.x, input.bombClick.y, 0);
   input.bombClick = null;
+  const heal = input.healPress;
+  input.healPress = false;
   const wasRunning = state.status === 'running';
-  sim.step({ moveX: move.x, moveZ: move.z, aimX: aim.x, aimZ: aim.z, firing: input.firing, bomb });
+  sim.step({ moveX: move.x, moveZ: move.z, aimX: aim.x, aimZ: aim.z, firing: input.firing, bomb, heal, camera: view.focus });
   state = sim.state();
 
   if (wasRunning && state.status === 'cleared') {
@@ -145,8 +194,9 @@ function step(): void {
     hud.banner(`Fase ${state.phase} concluída`, PHASE_BREAK * 1000 - 300);
   } else if (wasRunning && state.status === 'dead') {
     mode = 'ending';
-    breakLeft = DEATH_PAUSE;
-    hud.banner('Você morreu', DEATH_PAUSE * 1000);
+    keepPending();
+    breakLeft = DEATH_PAUSE * DEATH_SPEED;
+    hud.banner('Você morreu', DEATH_PAUSE * 1000 + 500, 'dead');
   } else if (!wasRunning) {
     breakLeft -= config.step;
   }
@@ -164,9 +214,11 @@ function frame(now: number): void {
 }
 
 function advance(now: number): void {
-  const dt = Math.min(0.1, (now - lastFrame) / 1000);
+  const real = Math.min(0.1, (now - lastFrame) / 1000);
+  const dt = mode === 'ending' ? real * DEATH_SPEED : real;
   lastFrame = now;
   const moving = mode === 'playing' || mode === 'ending';
+  const scoreBefore = state.score;
   if (moving) {
     accumulator = Math.min(accumulator + dt, config.step * MAX_STEPS_PER_FRAME);
     while (accumulator >= config.step) {
@@ -177,14 +229,25 @@ function advance(now: number): void {
       if (state.status === 'dead') endMatch();
       else {
         enterPhase(state.phase + 1);
-        hud.banner(`Fase ${state.phase}`, 1400);
+        keepPending();
+        hud.phase(state.phase);
       }
     }
   }
+  unsaved += real;
+  if (mode === 'playing' && unsaved >= SAVE_EVERY) keepPending();
   const events = sim.takeEvents();
   if (events.some((e) => e.type === 'hurt')) hud.hurt();
   view.render(sim, state, events, accumulator / config.step, moving ? dt : 0);
-  if (moving) hud.update(state, (x, z) => view.project(x, z));
+  if (moving) sound.update(sim, state, events, dt);
+  if (!moving) return;
+  const aim = state.healing > 0 ? 'heal' : input.firing ? 'fire' : 'ready';
+  if (canvas.dataset.aim !== aim) canvas.dataset.aim = aim;
+  for (const e of events) if (e.type === 'pickup' || e.type === 'heal') hud.medkit(e.type, view.project(e.x, e.z));
+    else if (e.type === 'landed') hud.banner('Metralhadora liberada', 1500, 'prize');
+  const kill = events.filter((e) => e.type === 'kill').pop();
+  if (kill && state.score > scoreBefore) hud.pop(view.project(kill.x, kill.z), state.score - scoreBefore);
+  hud.update(state, sim.medkits(), sim.minigun(), (x, z) => view.project(x, z));
 }
 
 if (import.meta.env.DEV) {
@@ -200,6 +263,7 @@ if (import.meta.env.DEV) {
       return mode;
     },
     view,
+    sound,
     jump: enterPhase,
   };
 }

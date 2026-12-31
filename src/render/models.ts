@@ -263,6 +263,78 @@ export async function loadAssets(config: Config): Promise<Assets> {
   };
 }
 
+/** What floats, and a root that also has the light on the ground, which stays still. */
+export interface ItemModel {
+  root: THREE.Group;
+  item: THREE.Object3D;
+}
+
+function itemLight(color: number): THREE.Object3D {
+  const light = (geometry: THREE.BufferGeometry, opacity: number) => {
+    const mesh = new THREE.Mesh(
+      geometry.rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending }),
+    );
+    mesh.position.y = 0.05;
+    return mesh;
+  };
+  return new THREE.Group().add(light(new THREE.RingGeometry(0.92, 1.05, 40), 0.8), light(new THREE.CircleGeometry(0.92, 40), 0.2));
+}
+
+/** Six barrels that spin, pointing at +Z from the grip. */
+export function createMinigunModel(): { root: THREE.Group; barrels: THREE.Object3D } {
+  const metal = (color: number, glow: number, parts: THREE.BufferGeometry[]) => {
+    const mesh = new THREE.Mesh(
+      mergeGeometries(parts.map((g) => g.toNonIndexed())),
+      new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: glow }),
+    );
+    mesh.castShadow = true;
+    return mesh;
+  };
+  const tube = (radius: number, length: number, x: number, y: number, z: number) =>
+    new THREE.CylinderGeometry(radius, radius, length, 10).rotateX(Math.PI / 2).translate(x, y, z);
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  const around = Array.from({ length: 6 }, (_, i) => [Math.cos((i * Math.PI) / 3) * 0.065, Math.sin((i * Math.PI) / 3) * 0.065]);
+  const barrels = new THREE.Group().add(
+    metal(0x5c6166, 0.12, around.map(([x, y]) => tube(0.024, 0.85, x, y, 0.72))),
+    metal(0x24272a, 0.1, [tube(0.105, 0.05, 0, 0, 0.5), tube(0.105, 0.05, 0, 0, 0.82), tube(0.1, 0.04, 0, 0, 1.12)]),
+  );
+  const root = new THREE.Group().add(
+    barrels,
+    metal(0x34393a, 0.12, [tube(0.125, 0.42, 0, 0, 0.12), tube(0.09, 0.16, 0, 0, -0.16), box(0.05, 0.16, 0.05, 0, 0.17, 0.02), box(0.05, 0.16, 0.05, 0, 0.17, 0.26), box(0.06, 0.05, 0.36, 0, 0.26, 0.14)]),
+    metal(0x59603c, 0.12, [box(0.24, 0.26, 0.32, -0.24, -0.1, 0.06)]),
+    metal(0xc8963c, 0.25, [0, 1, 2, 3].map((i) => box(0.12, 0.03, 0.045, -0.15, 0.06 + i * 0.012, -0.04 + i * 0.06))),
+  );
+  return { root, barrels };
+}
+
+/** The minigun waiting on the map. */
+export function createMinigunItem(): ItemModel {
+  const item = createMinigunModel().root;
+  item.children.forEach((part) => (part.position.z -= 0.45));
+  item.scale.setScalar(1.7);
+  return { root: new THREE.Group().add(item, itemLight(0xffb545)), item };
+}
+
+
+export function createMedkitModel(): ItemModel {
+  const part = (color: number, glow: number, ...boxes: THREE.BufferGeometry[]) => {
+    const mesh = new THREE.Mesh(mergeGeometries(boxes), new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: glow, roughness: 0.55 }));
+    mesh.castShadow = true;
+    return mesh;
+  };
+  const box = (w: number, h: number, d: number, x = 0, y = 0, z = 0) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  const kit = new THREE.Group();
+  kit.add(
+    part(0xe9e6dc, 0.22, box(1.3, 0.2, 0.95, 0, 0.12), box(1.3, 0.2, 0.95, 0, -0.12)),
+    part(0xc8201a, 0.5, box(0.6, 0.03, 0.2, 0, 0.23), box(0.2, 0.03, 0.6, 0, 0.23), box(0.6, 0.03, 0.2, 0, -0.23), box(0.2, 0.03, 0.6, 0, -0.23)),
+    part(0x34383a, 0, box(1.26, 0.05, 0.91), box(0.5, 0.08, 0.08, 0, 0, -0.68), box(0.08, 0.08, 0.2, -0.22, 0, -0.56), box(0.08, 0.08, 0.2, 0.22, 0, -0.56), box(0.12, 0.16, 0.06, -0.38, 0, 0.49), box(0.12, 0.16, 0.06, 0.38, 0, 0.49)),
+  );
+  const root = new THREE.Group();
+  root.add(kit, itemLight(0x6dff9a));
+  return { root, item: kit };
+}
+
 export function createBombModel(): THREE.Object3D {
   const shell = new THREE.Mesh(new THREE.CapsuleGeometry(0.26, 0.6, 4, 12), new THREE.MeshLambertMaterial({ color: 0x4a5138 }));
   const fins = new THREE.Mesh(
