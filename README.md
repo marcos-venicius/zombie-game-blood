@@ -1,7 +1,7 @@
 # Zombie Game (Blood)
 
-O mesmo jogo de `../zombie-game`, com todas as regras e a física escritas em [Blood](https://github.com/anomalyco/blood)
-e compiladas para WebAssembly. O navegador só desenha (Three.js), lê teclado e mouse e mostra as telas.
+Um jogo de zumbis visto de cima, para o navegador, com todas as regras e a física escritas em
+[Blood](https://github.com/anomalyco/blood) e compiladas para WebAssembly. O navegador só desenha (Three.js), lê teclado e mouse e mostra as telas.
 
 ## Rodar
 
@@ -47,3 +47,8 @@ Cada zumbi morto enche a barra de fúria, e cada golpe levado tira metade dela. 
 perto do jogador e espera 20 segundos. Ela atira mais rápido e mais forte, mas deixa o soldado mais lento e quebra depois
 de 300 tiros. Só atirar gasta a arma. A cada metralhadora pega na partida, a próxima pede mais 15 mortes.
 Os números ficam em `sim/config.blood`.
+
+## Créditos
+
+As imagens, os modelos 3D, as músicas e a maior parte dos efeitos sonoros foram gerados com IA, no [Higgsfield](https://higgsfield.ai).
+As fontes são Barlow Condensed e Saira Stencil One, com licença OFL.
