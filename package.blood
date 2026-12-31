@@ -1,0 +1,9 @@
+/// The game rules of Zombie Game, built to WebAssembly. No host access at all: the browser only calls the exports.
+Package {
+    name: "zombie_game"
+    src: "sim"
+    entry: "zombie.root"
+    deps: [Dep { name: "math", source: .Blood }]
+    caps: []
+    ffi: Ffi { symbols: ["game_*", "rank_*"] }
+}

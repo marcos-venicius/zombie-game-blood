@@ -1,0 +1,178 @@
+namespace zombie
+
+@derive(Copy)
+pub struct Point {
+    x: f64
+    z: f64
+}
+
+pub fn Point.distance(a: Point, b: Point) -> f64 { length2(a.x - b.x, a.z - b.z) }
+
+pub fn length2(x: f64, z: f64) -> f64 { (x * x + z * z).sqrt() }
+
+/// Mulberry32: small, fast, and the same sequence for the same seed everywhere.
+pub struct Rng { state: u32 }
+
+@overflow(wrap)
+pub fn Rng.next(mut r: Rng) -> f64 {
+    r.state = r.state + 0x6d2b79f5
+    let a = r.state
+    let t = (a ^ (a >> 15)) * (1 | a)
+    t = (t + (t ^ (t >> 7)) * (61 | t)) ^ t
+    (t ^ (t >> 14)).to_f64() / 4294967296.0
+}
+
+/// A whole number from `low` to `high`, both included.
+pub fn Rng.between(mut r: Rng, low: i64, high: i64) -> i64 {
+    low + (r.next() * (high - low + 1).to_f64()).to_i64()
+}
+
+/// An obstacle, centered at x, z and standing on the ground.
+@derive(Copy)
+pub struct Block {
+    x: f64
+    z: f64
+    width: f64
+    depth: f64
+    height: f64
+}
+
+pub struct GameMap {
+    /// Side of the square arena, in 1 m cells.
+    size: i64
+    /// For each cell, row by row: 0 when free, or the number of its obstacle counting from 1.
+    cells: Vec<u32>
+    blocks: Vec<Block>
+    start: Point
+    goal: Point
+}
+
+pub fn GameMap.half(m: GameMap) -> f64 { m.size.to_f64() / 2.0 }
+
+pub fn GameMap.is_blocked(m: GameMap, row: i64, col: i64) -> bool {
+    row < 0 || col < 0 || row >= m.size || col >= m.size || m.cells[(row * m.size + col).to_u64()] != 0
+}
+
+/// The cell under a point. A point outside the arena gives the nearest cell.
+pub fn GameMap.cell_of(m: GameMap, p: Point) -> i64 {
+    let half = m.half()
+    let col = std.num.clamp((p.x + half).floor().to_i64(), 0, m.size - 1)
+    let row = std.num.clamp((p.z + half).floor().to_i64(), 0, m.size - 1)
+    row * m.size + col
+}
+
+pub fn GameMap.center(m: GameMap, cell: i64) -> Point {
+    let half = m.half()
+    Point { x: (cell % m.size).to_f64() + 0.5 - half, z: (cell / m.size).to_f64() + 0.5 - half }
+}
+
+/// Free cells kept around each obstacle. Two fit the widest zombie, and keep the free space in one piece.
+const GAP: i64 = 2
+
+struct Plot {
+    col: i64
+    row: i64
+    width: i64
+    depth: i64
+}
+
+fn too_close(plot: Plot, half: f64, p: Point, radius: f64) -> bool {
+    let left = plot.col.to_f64() - half
+    let top = plot.row.to_f64() - half
+    let dx = (left - p.x).max(p.x - (left + plot.width.to_f64())).max(0.0)
+    let dz = (top - p.z).max(p.z - (top + plot.depth.to_f64())).max(0.0)
+    dx * dx + dz * dz < radius * radius
+}
+
+fn is_free(cells: Vec<u32>, size: i64, plot: Plot) -> bool {
+    for r in (plot.row - GAP)..(plot.row + plot.depth + GAP) {
+        for c in (plot.col - GAP)..(plot.col + plot.width + GAP) {
+            if cells[(r * size + c).to_u64()] != 0 { return false }
+        }
+    }
+    true
+}
+
+fn random_plot(mut rng: Rng, size: i64) -> (Plot, f64) {
+    let roll = rng.next()
+    let width: i64 = 0
+    let depth: i64 = 0
+    let height: f64 = 3.0
+    if roll < 0.45 {
+        width = rng.between(2, 3)
+        depth = rng.between(2, 3)
+        height = 1.6
+    } else if roll < 0.8 {
+        let long = rng.between(5, 11)
+        let thin = rng.between(1, 2)
+        let across = rng.next() < 0.5
+        width = if across { long } else { thin }
+        depth = if across { thin } else { long }
+        height = 2.0
+    } else {
+        width = rng.between(5, 8)
+        depth = rng.between(5, 8)
+    }
+    let col = rng.between(GAP, size - GAP - width)
+    let row = rng.between(GAP, size - GAP - depth)
+    (Plot { col, row, width, depth }, height)
+}
+
+pub fn generate_map(phase: u32, seed: u32) -> GameMap {
+    let rng = Rng { state: seed }
+    let size = std.num.min<i64>(100, 68 + phase.to_i64() * 4)
+    let side = size.to_f64()
+    let half = side / 2.0
+    let cells: Vec<u32> = Vec.filled((size * size).to_u64(), 0)
+    let blocks: Vec<Block> = []
+
+    // The player starts at the bottom and the X is at the top, both away from the walls.
+    let start = Point { x: (rng.next() - 0.5) * (side * 0.6), z: half - 8.0 }
+    let goal = Point { x: (rng.next() - 0.5) * (side * 0.6), z: 11.0 - half }
+
+    let attempts = (side * side / 12.0).round().to_u64()
+    let target = (side * side / 95.0).round().to_u64()
+    for _ in 0..attempts {
+        if blocks.len() >= target { break }
+        let (plot, height) = random_plot(mut rng, size)
+        if too_close(plot, half, start, 5.0) || too_close(plot, half, goal, 7.0) { continue }
+        if !is_free(cells, size, plot) { continue }
+        let number = blocks.len().to_u32() + 1
+        for r in plot.row..(plot.row + plot.depth) {
+            for c in plot.col..(plot.col + plot.width) { cells[(r * size + c).to_u64()] = number }
+        }
+        let width = plot.width.to_f64()
+        let depth = plot.depth.to_f64()
+        blocks.push(Block { x: plot.col.to_f64() + width / 2.0 - half, z: plot.row.to_f64() + depth / 2.0 - half, width, depth, height })
+    }
+    GameMap { size, cells: move cells, blocks: move blocks, start, goal }
+}
+
+/// Distance from a point to the first obstacle in a direction (unit vector), up to `limit`.
+pub fn GameMap.cast(m: GameMap, from: Point, dx: f64, dz: f64, limit: f64) -> f64 {
+    let px = from.x + m.half()
+    let pz = from.z + m.half()
+    let col = px.floor().to_i64()
+    let row = pz.floor().to_i64()
+    let step_c: i64 = if dx > 0.0 { 1 } else { -1 }
+    let step_r: i64 = if dz > 0.0 { 1 } else { -1 }
+    let far = std.f64.INFINITY
+    let per_c = if dx == 0.0 { far } else { (1.0 / dx).abs() }
+    let per_r = if dz == 0.0 { far } else { (1.0 / dz).abs() }
+    let next_c = if dx == 0.0 { far } else if dx > 0.0 { (col.to_f64() + 1.0 - px) * per_c } else { (px - col.to_f64()) * per_c }
+    let next_r = if dz == 0.0 { far } else if dz > 0.0 { (row.to_f64() + 1.0 - pz) * per_r } else { (pz - row.to_f64()) * per_r }
+    let distance = 0.0
+    while distance <= limit {
+        if m.is_blocked(row, col) { return distance }
+        if next_c < next_r {
+            distance = next_c
+            next_c += per_c
+            col += step_c
+        } else {
+            distance = next_r
+            next_r += per_r
+            row += step_r
+        }
+    }
+    limit
+}

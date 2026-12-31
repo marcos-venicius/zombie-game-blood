@@ -1,0 +1,118 @@
+// Every balance number lives here, so tuning the game never touches its logic.
+namespace zombie
+
+pub const STEP: f64 = 1.0 / 60.0
+
+pub const PLAYER_RADIUS: f64 = 0.45
+pub const PLAYER_HEIGHT: f64 = 1.8
+pub const PLAYER_SPEED: f64 = 7.5
+pub const PLAYER_MASS: f64 = 4.0
+pub const PLAYER_HP: f64 = 100.0
+pub const HEAL_PER_PHASE: f64 = 30.0
+/// Seconds without damage after a hit, so being surrounded is not instant death.
+pub const HIT_GRACE: f64 = 0.14
+
+pub const SHOTS_PER_SECOND: f64 = 12.0
+pub const BULLET_DAMAGE: f64 = 20.0
+pub const BULLET_SPEED: f64 = 60.0
+pub const BULLET_RANGE: f64 = 45.0
+/// Half-angle, radians.
+pub const BULLET_SPREAD: f64 = 0.025
+/// Height the bullets travel at, and the plane the mouse aims on.
+pub const GUN_HEIGHT: f64 = 1.0
+
+pub const BOMB_COOLDOWN: f64 = 8.0
+/// Seconds between the click and the explosion.
+pub const BOMB_FALL: f64 = 0.55
+pub const BOMB_RADIUS: f64 = 5.5
+pub const BOMB_DAMAGE: f64 = 260.0
+pub const BOMB_KNOCKBACK: f64 = 16.0
+
+pub const ZONE_RADIUS: f64 = 4.0
+pub const ZONE_BASE_SECONDS: f64 = 10.0
+pub const ZONE_SECONDS_PER_PHASE: f64 = 1.0
+pub const ZONE_MAX_SECONDS: f64 = 30.0
+/// Speed the progress is lost at outside the zone, relative to the gain.
+pub const ZONE_DECAY: f64 = 0.5
+
+pub const MAX_ALIVE: u64 = 300
+/// Zombies only appear outside this area around the player, which is what a 16:9 screen shows plus a margin.
+pub const SCREEN_SIDE: f64 = 33.0
+pub const SCREEN_TOP: f64 = 22.0
+pub const SCREEN_BOTTOM: f64 = 15.0
+/// And never closer than this, even just below the screen.
+pub const MIN_SPAWN_DISTANCE: f64 = 20.0
+pub const ACCELERATION: f64 = 22.0
+pub const ATTACK_INTERVAL: f64 = 0.8
+pub const CORPSE_SECONDS: f64 = 3.0
+/// Final part of CORPSE_SECONDS in which the body evaporates.
+pub const EVAPORATE_SECONDS: f64 = 1.2
+pub const MAX_CORPSES: u64 = 220
+
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    Common
+    Runner
+    Tank
+}
+
+@derive(Copy)
+pub struct Spec {
+    points: u64
+    hp: f64
+    speed: f64
+    max_speed: f64
+    damage: f64
+    radius: f64
+    height: f64
+    mass: f64
+    /// Speed each bullet pushes it back by, m/s.
+    knockback: f64
+}
+
+pub fn Kind.spec(k: Kind) -> Spec {
+    match k {
+        .Common => Spec { points: 10, hp: 40.0, speed: 2.8, max_speed: 4.6, damage: 8.0, radius: 0.42, height: 1.7, mass: 1.0, knockback: 2.6 }
+        .Runner => Spec { points: 20, hp: 20.0, speed: 5.2, max_speed: 6.8, damage: 6.0, radius: 0.36, height: 1.6, mass: 0.7, knockback: 4.0 }
+        .Tank => Spec { points: 100, hp: 420.0, speed: 1.9, max_speed: 3.2, damage: 22.0, radius: 0.85, height: 2.6, mass: 14.0, knockback: 0.35 }
+    }
+}
+
+/// The number the browser knows each kind by.
+pub fn Kind.index(k: Kind) -> u32 {
+    match k {
+        .Common => 0
+        .Runner => 1
+        .Tank => 2
+    }
+}
+
+pub const RUNNER_FIRST_PHASE: u32 = 3
+pub const TANK_FIRST_PHASE: u32 = 5
+
+@derive(Copy)
+pub struct Difficulty {
+    target_alive: u64
+    spawn_per_second: f64
+    hp_scale: f64
+    speed_scale: f64
+    runner_share: f64
+    tank_share: f64
+}
+
+pub fn difficulty(phase: u32) -> Difficulty {
+    let n = phase.to_f64()
+    let p = n - 1.0
+    Difficulty {
+        target_alive: std.num.min(MAX_ALIVE, (45.0 + p * 14.0).to_u64())
+        spawn_per_second: (7.0 + p * 0.9).min(40.0)
+        hp_scale: 1.0 + p * 0.07
+        speed_scale: 1.0 + p * 0.03
+        runner_share: if phase < RUNNER_FIRST_PHASE { 0.0 } else { (0.08 + (n - 3.0) * 0.025).min(0.35) }
+        tank_share: if phase < TANK_FIRST_PHASE { 0.0 } else { (0.03 + (n - 5.0) * 0.01).min(0.1) }
+    }
+}
+
+pub fn zone_seconds(phase: u32) -> f64 {
+    (ZONE_BASE_SECONDS + (phase.to_f64() - 1.0) * ZONE_SECONDS_PER_PHASE).min(ZONE_MAX_SECONDS)
+}

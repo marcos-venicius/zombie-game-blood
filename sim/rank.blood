@@ -1,0 +1,51 @@
+namespace zombie
+
+pub const RANKS: u32 = 6
+pub const TIERS: u32 = 5
+pub const PR_PER_TIER: u32 = 100
+pub const MAX_PR: u32 = 3000
+pub const PR_PER_PHASE: u32 = 10
+pub const KILLS_PER_PR: u32 = 20
+/// Each rank above Bronze makes a match this much more expensive.
+pub const COST_PER_RANK: u32 = 20
+/// Kills beyond this in one phase still score, but give no PR: otherwise phase 1 could be farmed forever.
+pub const RANKED_KILLS_PER_PHASE: u32 = 200
+
+@derive(Copy, Eq, Show)
+pub struct Rank {
+    /// 0 to 29.
+    level: u32
+    /// 0 is Bronze, 5 is Mestre.
+    rank: u32
+    /// 1 to 5.
+    tier: u32
+    /// PR one match costs at this rank.
+    cost: u32
+    /// PR inside the current tier, 0 to 100.
+    progress: u32
+}
+
+pub fn rank_of(pr: u32) -> Rank {
+    let capped = std.num.min(pr, MAX_PR)
+    let level = std.num.min(RANKS * TIERS - 1, capped / PR_PER_TIER)
+    let rank = level / TIERS
+    Rank { level, rank, tier: level % TIERS + 1, cost: rank * COST_PER_RANK, progress: capped - level * PR_PER_TIER }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Settlement {
+    phase_pr: u32
+    kill_pr: u32
+    cost: u32
+    new_pr: u32
+}
+
+/// The PR after a match: what it earned, minus what it cost to play at that rank.
+pub fn settle(pr: u32, phases_cleared: u32, ranked_kills: u32) -> Settlement {
+    let phase_pr = phases_cleared.to_u64() * PR_PER_PHASE.to_u64()
+    let kill_pr = (ranked_kills / KILLS_PER_PR).to_u64()
+    let cost = rank_of(pr).cost
+    let gained = std.num.min(pr, MAX_PR).to_u64() + phase_pr + kill_pr
+    let left = if gained > cost.to_u64() { gained - cost.to_u64() } else { 0 }
+    Settlement { phase_pr: phase_pr.to_u32(), kill_pr: kill_pr.to_u32(), cost, new_pr: std.num.min(left, MAX_PR.to_u64()).to_u32() }
+}

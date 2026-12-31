@@ -1,0 +1,81 @@
+namespace zombie.combat_tests
+
+fn aiming(x: f64, z: f64) -> zombie.Input { zombie.Input { aim: zombie.Point { x, z } } }
+
+fn run(mut s: zombie.Sim, seconds: f64, input: zombie.Input) {
+    for _ in 0..(seconds * 60.0).round().to_u64() { s.step(input) }
+}
+
+/// A phase with a set number of zombies, where no more arrive.
+fn arena(seed: u32, count: u64) -> zombie.Sim {
+    let s = zombie.Sim.new(1, seed, zombie.Totals {})
+    s.level.target_alive = 0
+    s.zombies.truncate(count)
+    s
+}
+
+fn put_player(mut s: zombie.Sim, p: zombie.Point) {
+    s.player.body.x = p.x
+    s.player.body.z = p.z
+}
+
+test "bullets kill, score, and the body is gone after about 3 s" {
+    let s = arena(1, 1)
+    let p = s.player.body.at()
+    s.zombies[0].body.x = p.x
+    s.zombies[0].body.z = p.z - 4.0
+    run(mut s, 0.6, zombie.Input { firing: true, ..aiming(p.x, p.z - 10.0) })
+    assert s.totals.kills == 1 && s.totals.score == 10 && s.totals.hp == 100.0
+    assert s.corpses.len() == 1
+    run(mut s, 1.5, aiming(0.0, 0.0))
+    // Lying on the ground: neither standing, sunk nor floating.
+    let body = s.corpses[0]
+    assert body.position.y > 0.35 && body.position.y < 0.55
+    assert body.velocity.length() < 1.0
+    run(mut s, 1.5, aiming(0.0, 0.0))
+    assert s.corpses.len() == 0
+}
+
+test "a bomb blasts a group, spares the player and has a cooldown" {
+    let s = arena(2, 6)
+    let p = s.player.body.at()
+    for i in 0..6u64 {
+        s.zombies[i].body.x = p.x - 2.5 + i.to_f64()
+        s.zombies[i].body.z = p.z - 5.0
+    }
+    let input = zombie.Input { bomb: .Some(zombie.Point { x: p.x, z: p.z - 5.0 }), ..aiming(0.0, 0.0) }
+    s.step(input)
+    assert s.bombs.len() == 1
+    run(mut s, 1.0, input)
+    assert s.totals.kills == 6 && s.totals.hp == 100.0 && s.bombs.len() == 0
+    assert (s.totals.bomb_cooldown - 7.0).abs() < 0.05
+}
+
+test "the zone fills inside, drains at half speed outside, and heals when cleared" {
+    let s = arena(3, 0)
+    s.totals.hp = 50.0
+    let goal = s.map.goal
+    let start = s.map.start
+    let still = aiming(0.0, 0.0)
+    put_player(mut s, goal)
+    run(mut s, 4.0, still)
+    assert (s.held - 4.0).abs() < 0.05
+    put_player(mut s, start)
+    run(mut s, 2.0, still)
+    assert (s.held - 3.0).abs() < 0.05
+    put_player(mut s, goal)
+    run(mut s, 7.2, still)
+    assert s.status == .Cleared && s.totals.hp == 80.0 && s.phases_cleared() == 1
+}
+
+test "only the first 200 kills of a phase count for the rank" {
+    let s = arena(4, 0)
+    for _ in 0..250u64 {
+        assert s.spawn(.Common)
+        s.zombies[0].hp = 1.0
+        let at = s.zombies[0].body.at()
+        s.bombs.push(zombie.Bomb { at, time_left: 0.0 })
+        s.step(aiming(0.0, 0.0))
+    }
+    assert s.totals.kills == 250 && s.totals.score == 2500 && s.totals.ranked_kills == 200
+}

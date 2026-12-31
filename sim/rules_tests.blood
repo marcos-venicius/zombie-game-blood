@@ -1,0 +1,46 @@
+namespace zombie.rules_tests
+
+test "there are 6 ranks of 5 tiers" {
+    for level in 0..30u32 {
+        let r = zombie.rank_of(level * 100)
+        assert r.level == level && r.rank == level / 5 && r.tier == level % 5 + 1
+    }
+    assert zombie.rank_of(zombie.MAX_PR) == zombie.Rank { level: 29, rank: 5, tier: 5, cost: 100, progress: 100 }
+}
+
+test "the rank goes up and down" {
+    assert zombie.settle(0, 0, 0).new_pr == 0
+    assert zombie.settle(90, 2, 59) == zombie.Settlement { phase_pr: 20, kill_pr: 2, cost: 0, new_pr: 112 }
+    assert zombie.settle(505, 1, 20).new_pr == 496
+    assert zombie.rank_of(496).rank == 0
+    assert zombie.settle(zombie.MAX_PR - 5, 50, 0).new_pr == zombie.MAX_PR
+}
+
+test "no match result breaks the rank" (seed: u64, mut t: std.Tape) {
+    let pr = t.pick(5000).to_u32()
+    let phases = t.pick(4_000_000_000).to_u32()
+    let kills = t.pick(4_000_000_000).to_u32()
+    assert zombie.settle(pr, phases, kills).new_pr <= zombie.MAX_PR
+}
+
+test "phases get harder up to the limits" {
+    assert zombie.zone_seconds(1) == 10.0 && zombie.zone_seconds(2) == 11.0 && zombie.zone_seconds(99) == 30.0
+    assert zombie.difficulty(2).runner_share == 0.0 && zombie.difficulty(3).runner_share > 0.0
+    assert zombie.difficulty(4).tank_share == 0.0 && zombie.difficulty(5).tank_share > 0.0
+    assert zombie.difficulty(1).target_alive == 45 && zombie.difficulty(50).target_alive == 300
+}
+
+test "every free cell of every map connects to the X" {
+    for seed in 0..150u32 {
+        let map = zombie.generate_map(1 + seed % 12, seed * 7919)
+        let field = zombie.FlowField.new(map)
+        field.update(map, map.cell_of(map.goal))
+        assert map.blocks.len() > 20
+        assert field.distance[map.cell_of(map.start).to_u64()] > 0
+        let cut_off: u64 = 0
+        for i in 0..map.cells.len() {
+            if map.cells[i] == 0 && field.distance[i] < 0 { cut_off += 1 }
+        }
+        assert cut_off == 0
+    }
+}

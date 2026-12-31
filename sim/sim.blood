@@ -1,0 +1,438 @@
+namespace zombie
+
+@derive(Copy)
+pub struct Input {
+    move_x: f64 = 0.0
+    move_z: f64 = 0.0
+    /// World point under the mouse.
+    aim: Point
+    firing: bool = false
+    bomb: Option<Point> = .None
+}
+
+@derive(Copy)
+pub struct Player {
+    body: Walker
+    before: Point
+    yaw: f64
+}
+
+@derive(Copy)
+pub struct Zombie {
+    id: u32
+    kind: Kind
+    body: Walker
+    before: Point
+    hp: f64
+    speed: f64
+    yaw: f64 = 0.0
+    /// Seconds until it can hurt the player again.
+    attack_in: f64 = 0.0
+    /// Seconds since the last hit it took.
+    since_hit: f64 = 9.0
+    sees_player: bool = false
+}
+
+@derive(Copy)
+pub struct Bullet {
+    at: Point
+    dx: f64
+    dz: f64
+    travelled: f64 = 0.0
+}
+
+@derive(Copy)
+pub struct Bomb {
+    at: Point
+    time_left: f64
+}
+
+@derive(Copy, Eq, Show)
+pub enum Status {
+    Running
+    Cleared
+    Dead
+}
+
+/// What happened since the browser last asked. Only the visual layer reads it.
+@derive(Copy)
+pub enum Event {
+    Shot(Point, Point)
+    Impact(Point, bool)
+    Kill(Point, Kind)
+    Explosion(Point)
+    Hurt
+}
+
+/// Match totals, carried from one phase to the next.
+@derive(Copy)
+pub struct Totals {
+    hp: f64 = PLAYER_HP
+    score: u64 = 0
+    kills: u32 = 0
+    ranked_kills: u32 = 0
+    bomb_cooldown: f64 = 0.0
+}
+
+/// One phase: map, physics, horde and rules. Knows nothing about graphics.
+pub struct Sim {
+    phase: u32
+    map: GameMap
+    field: FlowField
+    /// Cell the field currently leads to.
+    field_target: i64 = -1
+    crowd: Crowd
+    rng: Rng
+    level: Difficulty
+    player: Player
+    zombies: Vec<Zombie>
+    corpses: Vec<Corpse>
+    bullets: Vec<Bullet>
+    bombs: Vec<Bomb>
+    events: Vec<Event>
+    status: Status = .Running
+    totals: Totals
+    hold_seconds: f64
+    held: f64 = 0.0
+    in_zone: bool = false
+    shot_in: f64 = 0.0
+    grace_left: f64 = 0.0
+    spawn_budget: f64 = 0.0
+    phase_kills: u32 = 0
+    next_id: u32 = 1
+    tick: u32 = 0
+}
+
+pub fn Sim.new(phase: u32, seed: u32, totals: Totals) -> Sim {
+    let map = generate_map(phase, seed)
+    let start = map.start
+    let s = Sim {
+        phase
+        field: FlowField.new(map)
+        crowd: Crowd.new(map)
+        map: move map
+        rng: Rng { state: seed ^ 0x5f3759df }
+        level: difficulty(phase)
+        player: Player { body: Walker { x: start.x, z: start.z, radius: PLAYER_RADIUS, mass: PLAYER_MASS }, before: start, yaw: std.f64.PI }
+        zombies: []
+        corpses: []
+        bullets: []
+        bombs: []
+        events: []
+        totals
+        hold_seconds: zone_seconds(phase)
+    }
+    update_field(mut s)
+    for _ in 0..(s.level.target_alive + 1) / 2 {
+        let kind = s.pick_kind()
+        let _ = s.spawn(kind)
+    }
+    s
+}
+
+pub fn Sim.step(mut s: Sim, input: Input) {
+    s.tick += 1
+    if s.status != .Dead {
+        move_player(mut s, input)
+        shoot(mut s, input)
+        throw_bomb(mut s, input)
+    }
+    move_bullets(mut s)
+    drop_bombs(mut s)
+    update_field(mut s)
+    steer_horde(mut s)
+    walk(mut s)
+    if s.status == .Running {
+        attack_player(mut s)
+        keep_spawning(mut s)
+        update_zone(mut s)
+    }
+    age_corpses(mut s)
+}
+
+pub fn Sim.pick_kind(mut s: Sim) -> Kind {
+    let roll = s.rng.next()
+    if roll < s.level.tank_share { return .Tank }
+    if roll < s.level.tank_share + s.level.runner_share { return .Runner }
+    .Common
+}
+
+pub fn on_screen(player: Point, p: Point) -> bool {
+    let dz = p.z - player.z
+    (p.x - player.x).abs() < SCREEN_SIDE && dz > -SCREEN_TOP && dz < SCREEN_BOTTOM
+}
+
+fn hidden_spot(mut s: Sim) -> Option<Point> {
+    let player = s.player.body.at()
+    for _ in 0..30u64 {
+        let cell = (s.rng.next() * s.map.cells.len().to_f64()).to_i64()
+        if s.map.cells[cell.to_u64()] != 0 { continue }
+        let p = s.map.center(cell)
+        if !on_screen(player, p) && p.distance(player) >= MIN_SPAWN_DISTANCE { return .Some(p) }
+    }
+    .None
+}
+
+/// Adds one zombie out of sight. Returns false when there is no room for it.
+pub fn Sim.spawn(mut s: Sim, kind: Kind) -> bool {
+    if s.zombies.len() >= MAX_ALIVE { return false }
+    let .Some(spot) = hidden_spot(mut s) else { return false }
+    let spec = kind.spec()
+    let speed = (spec.speed * s.level.speed_scale).min(spec.max_speed) * (0.88 + s.rng.next() * 0.24)
+    s.zombies.push(Zombie {
+        id: s.next_id
+        kind
+        body: Walker { x: spot.x, z: spot.z, radius: spec.radius, mass: spec.mass }
+        before: spot
+        hp: spec.hp * s.level.hp_scale
+        speed
+    })
+    s.next_id += 1
+    true
+}
+
+fn move_player(mut s: Sim, input: Input) {
+    let length = length2(input.move_x, input.move_z)
+    let scale = if length > 0.0 { PLAYER_SPEED / length.max(1.0) } else { 0.0 }
+    s.player.body.vx = input.move_x * scale
+    s.player.body.vz = input.move_z * scale
+    let ax = input.aim.x - s.player.body.x
+    let az = input.aim.z - s.player.body.z
+    if length2(ax, az) > 0.05 { s.player.yaw = ax.atan2(az) }
+}
+
+fn shoot(mut s: Sim, input: Input) {
+    s.shot_in = (s.shot_in - STEP).max(0.0)
+    if !input.firing || s.shot_in > 0.000001 { return }
+    s.shot_in = 1.0 / SHOTS_PER_SECOND
+    let angle = s.player.yaw + (s.rng.next() * 2.0 - 1.0) * BULLET_SPREAD
+    let at = s.player.body.at()
+    let dx = angle.sin()
+    let dz = angle.cos()
+    s.bullets.push(Bullet { at, dx, dz })
+    s.events.push(.Shot(at, Point { x: dx, z: dz }))
+}
+
+fn throw_bomb(mut s: Sim, input: Input) {
+    s.totals.bomb_cooldown = (s.totals.bomb_cooldown - STEP).max(0.0)
+    let .Some(p) = input.bomb else { return }
+    if s.totals.bomb_cooldown > 0.0 { return }
+    let limit = s.map.half() - 0.5
+    s.bombs.push(Bomb { at: Point { x: p.x.max(-limit).min(limit), z: p.z.max(-limit).min(limit) }, time_left: BOMB_FALL })
+    s.totals.bomb_cooldown = BOMB_COOLDOWN
+}
+
+fn move_bullets(mut s: Sim) {
+    let distance = BULLET_SPEED * STEP
+    let i = s.bullets.len()
+    while i > 0 {
+        i -= 1
+        let b = s.bullets[i]
+        let reach = s.map.cast(b.at, b.dx, b.dz, distance)
+        let hit = reach < distance
+        let target: Option<u64> = .None
+        for j in 0..s.zombies.len() {
+            let .Some(d) = s.zombies[j].body.cast(b.at, b.dx, b.dz) else { continue }
+            if d > reach { continue }
+            reach = d
+            target = .Some(j)
+            hit = true
+        }
+        if hit {
+            s.events.push(.Impact(Point { x: b.at.x + b.dx * reach, z: b.at.z + b.dz * reach }, target is .Some(_)))
+            if target is .Some(j) {
+                let push = s.zombies[j].kind.spec().knockback
+                damage(mut s, j, BULLET_DAMAGE, b.dx * push, b.dz * push, 1.5)
+            }
+        }
+        b.at = Point { x: b.at.x + b.dx * distance, z: b.at.z + b.dz * distance }
+        b.travelled += distance
+        s.bullets[i] = b
+        if hit || b.travelled >= BULLET_RANGE { let _ = try s.bullets.swap_remove(i) }
+    }
+}
+
+fn drop_bombs(mut s: Sim) {
+    let i = s.bombs.len()
+    while i > 0 {
+        i -= 1
+        s.bombs[i].time_left -= STEP
+        let bomb = s.bombs[i]
+        if bomb.time_left > 0.0 { continue }
+        let _ = try s.bombs.swap_remove(i)
+        s.events.push(.Explosion(bomb.at))
+        explode(mut s, bomb.at)
+    }
+}
+
+fn explode(mut s: Sim, at: Point) {
+    // Backwards, because a kill moves the last zombie into the free place.
+    let j = s.zombies.len()
+    while j > 0 {
+        j -= 1
+        let z = s.zombies[j]
+        let dx = z.body.x - at.x
+        let dz = z.body.z - at.z
+        let d = length2(dx, dz).max(0.01)
+        if d > BOMB_RADIUS { continue }
+        // Full force in the inner half, fading to 35% at the edge.
+        let force = (1.65 - 1.3 * d / BOMB_RADIUS).min(1.0)
+        let push = BOMB_KNOCKBACK * force / z.body.mass.sqrt()
+        damage(mut s, j, BOMB_DAMAGE * force, dx / d * push, dz / d * push, 7.0 * force)
+    }
+}
+
+fn damage(mut s: Sim, i: u64, amount: f64, push_x: f64, push_z: f64, lift: f64) {
+    s.zombies[i].hp -= amount
+    s.zombies[i].since_hit = 0.0
+    s.zombies[i].body.vx += push_x
+    s.zombies[i].body.vz += push_z
+    if s.zombies[i].hp > 0.0 { return }
+    let points = s.zombies[i].kind.spec().points
+    kill(mut s, i, lift)
+    s.totals.kills += 1
+    s.totals.score += points
+    if s.phase_kills < RANKED_KILLS_PER_PHASE { s.totals.ranked_kills += 1 }
+    s.phase_kills += 1
+}
+
+/// Turns a zombie into a loose body, which falls towards where it was pushed.
+fn kill(mut s: Sim, i: u64, lift: f64) {
+    let z = s.zombies[i]
+    let _ = try s.zombies.swap_remove(i)
+    let vx = z.body.vx.to_f32()
+    let vz = z.body.vz.to_f32()
+    // The small random part tips over the ones that die standing still.
+    let wobble_x = (s.rng.next() - 0.5) * 3.0
+    let wobble_z = (s.rng.next() - 0.5) * 3.0
+    let twist = (s.rng.next() - 0.5) * 6.0
+    if s.corpses.len() >= MAX_CORPSES { let _ = try s.corpses.remove(0) }
+    s.corpses.push(Corpse {
+        id: z.id
+        kind: z.kind
+        position: math.Vec3.new(z.body.x.to_f32(), (z.kind.spec().height / 2.0).to_f32() + 0.02, z.body.z.to_f32())
+        rotation: math.Quat.from_rotation_y(z.yaw.to_f32())
+        velocity: math.Vec3.new(vx, lift.to_f32(), vz)
+        spin: math.Vec3.new(vz * 1.2 + wobble_x.to_f32(), twist.to_f32(), -vx * 1.2 + wobble_z.to_f32())
+    })
+    s.events.push(.Kill(z.body.at(), z.kind))
+}
+
+fn update_field(mut s: Sim) {
+    let target = s.map.cell_of(s.player.body.at())
+    if target == s.field_target { return }
+    s.field_target = target
+    s.field.update(s.map, target)
+}
+
+fn steer_horde(mut s: Sim) {
+    let player = s.player.body.at()
+    let limit = ACCELERATION * STEP
+    for i in 0..s.zombies.len() {
+        let z = s.zombies[i]
+        z.since_hit += STEP
+        z.attack_in -= STEP
+        let tx = player.x - z.body.x
+        let tz = player.z - z.body.z
+        let distance = length2(tx, tz).max(0.01)
+        // Line of sight is checked in turns, a tenth of the horde per tick.
+        if (s.tick + z.id) % 10 == 0 {
+            z.sees_player = s.map.cast(z.body.at(), tx / distance, tz / distance, distance) >= distance
+        }
+        if !z.sees_player {
+            if s.field.next_point(s.map, s.map.cell_of(z.body.at())) is .Some(next) {
+                tx = next.x - z.body.x
+                tz = next.z - z.body.z
+            }
+        }
+        let length = length2(tx, tz)
+        if length == 0.0 { length = 1.0 }
+        // Speed changes gradually, which is what makes knockback visible.
+        let cx = tx / length * z.speed - z.body.vx
+        let cz = tz / length * z.speed - z.body.vz
+        let change = length2(cx, cz)
+        if change > limit {
+            cx *= limit / change
+            cz *= limit / change
+        }
+        z.body.vx += cx
+        z.body.vz += cz
+        let turn = tx.atan2(tz) - z.yaw
+        z.yaw += turn.sin().atan2(turn.cos()) * 0.15
+        s.zombies[i] = z
+    }
+}
+
+fn walk(mut s: Sim) {
+    s.player.before = s.player.body.at()
+    s.crowd.walkers.clear()
+    s.crowd.walkers.push(s.player.body)
+    for i in 0..s.zombies.len() {
+        let body = s.zombies[i].body
+        s.zombies[i].before = body.at()
+        s.crowd.walkers.push(body)
+    }
+    s.crowd.step(s.map, STEP)
+    s.player.body = s.crowd.walkers[0]
+    for i in 0..s.zombies.len() { s.zombies[i].body = s.crowd.walkers[i + 1] }
+}
+
+fn attack_player(mut s: Sim) {
+    s.grace_left -= STEP
+    if s.grace_left > 0.0 { return }
+    let player = s.player.body.at()
+    for i in 0..s.zombies.len() {
+        let z = s.zombies[i]
+        if z.attack_in > 0.0 { continue }
+        if z.body.at().distance(player) > z.body.radius + PLAYER_RADIUS + 0.2 { continue }
+        s.zombies[i].attack_in = ATTACK_INTERVAL
+        s.grace_left = HIT_GRACE
+        s.totals.hp = (s.totals.hp - z.kind.spec().damage).max(0.0)
+        s.events.push(.Hurt)
+        if s.totals.hp == 0.0 {
+            s.status = .Dead
+            s.player.body.vx = 0.0
+            s.player.body.vz = 0.0
+        }
+        return
+    }
+}
+
+fn keep_spawning(mut s: Sim) {
+    if s.zombies.len() >= s.level.target_alive {
+        s.spawn_budget = 0.0
+        return
+    }
+    s.spawn_budget += s.level.spawn_per_second * STEP
+    while s.spawn_budget >= 1.0 {
+        s.spawn_budget -= 1.0
+        let kind = s.pick_kind()
+        let _ = s.spawn(kind)
+    }
+}
+
+fn update_zone(mut s: Sim) {
+    s.in_zone = s.player.body.at().distance(s.map.goal) <= ZONE_RADIUS
+    let change = if s.in_zone { STEP } else { -STEP * ZONE_DECAY }
+    s.held = (s.held + change).max(0.0)
+    if s.held < s.hold_seconds { return }
+    s.held = s.hold_seconds
+    s.status = .Cleared
+    s.totals.hp = (s.totals.hp + HEAL_PER_PHASE).min(PLAYER_HP)
+    // The rest of the horde drops with the zone, without giving points.
+    while s.zombies.len() > 0 { kill(mut s, s.zombies.len() - 1, 2.0) }
+}
+
+fn age_corpses(mut s: Sim) {
+    let dt = STEP.to_f32()
+    for i in 0..s.corpses.len() {
+        let c = s.corpses[i]
+        c.age += STEP
+        c.step(s.map, dt)
+        s.corpses[i] = c
+    }
+    s.corpses.retain { c => c.age < CORPSE_SECONDS }
+}
+
+/// Phases finished in this match so far, counting this one once it is cleared.
+pub fn Sim.phases_cleared(s: Sim) -> u32 { if s.status == .Cleared { s.phase } else { s.phase - 1 } }

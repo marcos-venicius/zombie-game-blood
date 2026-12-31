@@ -1,0 +1,239 @@
+// The door to the browser. Every list goes out as rows of numbers in a buffer the browser owns, and each function
+// returns how many rows it wrote. The widths and the order of the columns are repeated in src/sim.ts.
+namespace zombie
+
+fn with_sim(game: u64, f: (mut Sim) -> u32 from { f }) -> u32 {
+    std.hot.try_with_box_mut<Sim, u32>(game, f) ?? 0
+}
+
+/// Starts a match. Returns the handle every other call takes, or 0 when there is no memory for it.
+@export("game_new")
+pub fn game_new(phase: u32, seed: u32) -> u64 {
+    match std.hot.try_box_new(Sim.new(phase, seed, Totals {})) {
+        .Ok(game) => game
+        .Err(_) => 0
+    }
+}
+
+@export("game_free")
+pub fn game_free(game: u64) -> u32 { if std.hot.try_box_drop<Sim>(game) { 1 } else { 0 } }
+
+/// Goes to another phase of the same match, keeping health, points and the bomb's cooldown.
+@export("game_enter_phase")
+pub fn game_enter_phase(game: u64, phase: u32, seed: u32) -> u32 {
+    with_sim(game, { mut s =>
+        s = Sim.new(phase, seed, s.totals)
+        1
+    })
+}
+
+@export("game_step")
+pub fn game_step(game: u64, move_x: f64, move_z: f64, aim_x: f64, aim_z: f64, firing: u32, bomb: u32, bomb_x: f64, bomb_z: f64) -> u32 {
+    let input = Input {
+        move_x
+        move_z
+        aim: Point { x: aim_x, z: aim_z }
+        firing: firing != 0
+        bomb: if bomb != 0 { .Some(Point { x: bomb_x, z: bomb_z }) } else { .None }
+    }
+    with_sim(game, { mut s =>
+        s.step(input)
+        1
+    })
+}
+
+/// One row with the state of the match.
+@export("game_state")
+pub fn game_state(game: u64, mut out: [f64]) -> u32 {
+    with_sim(game, { mut s =>
+        let status = match s.status {
+            .Running => 0.0
+            .Cleared => 1.0
+            .Dead => 2.0
+        }
+        let row: [f64; 21] = [
+            s.phase.to_f64(), status, s.held, s.hold_seconds, if s.in_zone { 1.0 } else { 0.0 }, s.totals.bomb_cooldown,
+            s.totals.hp, s.totals.score.to_f64(), s.totals.kills.to_f64(), s.totals.ranked_kills.to_f64(), s.phases_cleared().to_f64(),
+            s.player.body.x, s.player.body.z, s.player.before.x, s.player.before.z, s.player.yaw,
+            s.map.size.to_f64(), s.map.goal.x, s.map.goal.z, s.map.start.x, s.map.start.z,
+        ]
+        for i in 0..row.len() { out[i] = row[i] }
+        1
+    })
+}
+
+@export("game_blocks")
+pub fn game_blocks(game: u64, mut out: [f32]) -> u32 {
+    with_sim(game, { mut s =>
+        let at: u64 = 0
+        for b in s.map.blocks {
+            if at + 5 > out.len() { break }
+            out[at] = b.x.to_f32()
+            out[at + 1] = b.z.to_f32()
+            out[at + 2] = b.width.to_f32()
+            out[at + 3] = b.depth.to_f32()
+            out[at + 4] = b.height.to_f32()
+            at += 5
+        }
+        (at / 5).to_u32()
+    })
+}
+
+@export("game_zombies")
+pub fn game_zombies(game: u64, mut out: [f32]) -> u32 {
+    with_sim(game, { mut s =>
+        let at: u64 = 0
+        for z in s.zombies {
+            if at + 9 > out.len() { break }
+            out[at] = z.kind.index().to_f32()
+            out[at + 1] = z.body.x.to_f32()
+            out[at + 2] = z.body.z.to_f32()
+            out[at + 3] = z.before.x.to_f32()
+            out[at + 4] = z.before.z.to_f32()
+            out[at + 5] = z.yaw.to_f32()
+            out[at + 6] = z.id.to_f32()
+            out[at + 7] = z.speed.to_f32()
+            out[at + 8] = z.since_hit.to_f32()
+            at += 9
+        }
+        (at / 9).to_u32()
+    })
+}
+
+@export("game_corpses")
+pub fn game_corpses(game: u64, mut out: [f32]) -> u32 {
+    with_sim(game, { mut s =>
+        let at: u64 = 0
+        for c in s.corpses {
+            if at + 9 > out.len() { break }
+            out[at] = c.kind.index().to_f32()
+            out[at + 1] = c.position.x
+            out[at + 2] = c.position.y
+            out[at + 3] = c.position.z
+            out[at + 4] = c.rotation.x
+            out[at + 5] = c.rotation.y
+            out[at + 6] = c.rotation.z
+            out[at + 7] = c.rotation.w
+            out[at + 8] = c.age.to_f32()
+            at += 9
+        }
+        (at / 9).to_u32()
+    })
+}
+
+@export("game_bullets")
+pub fn game_bullets(game: u64, mut out: [f32]) -> u32 {
+    with_sim(game, { mut s =>
+        let at: u64 = 0
+        for b in s.bullets {
+            if at + 4 > out.len() { break }
+            out[at] = b.at.x.to_f32()
+            out[at + 1] = b.at.z.to_f32()
+            out[at + 2] = b.dx.to_f32()
+            out[at + 3] = b.dz.to_f32()
+            at += 4
+        }
+        (at / 4).to_u32()
+    })
+}
+
+@export("game_bombs")
+pub fn game_bombs(game: u64, mut out: [f32]) -> u32 {
+    with_sim(game, { mut s =>
+        let at: u64 = 0
+        for b in s.bombs {
+            if at + 3 > out.len() { break }
+            out[at] = b.at.x.to_f32()
+            out[at + 1] = b.at.z.to_f32()
+            out[at + 2] = b.time_left.to_f32()
+            at += 3
+        }
+        (at / 3).to_u32()
+    })
+}
+
+/// Rows of kind, x, z and two extra numbers. Reading the events empties the list.
+@export("game_events")
+pub fn game_events(game: u64, mut out: [f32]) -> u32 {
+    with_sim(game, { mut s =>
+        let at: u64 = 0
+        for e in s.events {
+            if at + 5 > out.len() { break }
+            let (kind, p, a, b) = match e {
+                .Shot(p, d) => (0.0f32, p, d.x, d.z)
+                .Impact(p, flesh) => (1.0f32, p, if flesh { 1.0f64 } else { 0.0f64 }, 0.0f64)
+                .Kill(p, k) => (2.0f32, p, k.index().to_f64(), 0.0f64)
+                .Explosion(p) => (3.0f32, p, 0.0f64, 0.0f64)
+                .Hurt => (4.0f32, s.player.body.at(), 0.0f64, 0.0f64)
+            }
+            out[at] = kind
+            out[at + 1] = p.x.to_f32()
+            out[at + 2] = p.z.to_f32()
+            out[at + 3] = a.to_f32()
+            out[at + 4] = b.to_f32()
+            at += 5
+        }
+        s.events.clear()
+        (at / 5).to_u32()
+    })
+}
+
+/// The numbers of config.blood that the screen also needs.
+@export("game_config")
+pub fn game_config(mut out: [f64]) -> u32 {
+    let common = Kind.Common.spec()
+    let runner = Kind.Runner.spec()
+    let tank = Kind.Tank.spec()
+    let row: [f64; 19] = [
+        STEP, PLAYER_RADIUS, PLAYER_HEIGHT, PLAYER_HP, GUN_HEIGHT, BOMB_COOLDOWN, BOMB_FALL, BOMB_RADIUS, ZONE_RADIUS,
+        MAX_ALIVE.to_f64(), MAX_CORPSES.to_f64(), CORPSE_SECONDS, EVAPORATE_SECONDS,
+        common.radius, common.height, runner.radius, runner.height, tank.radius, tank.height,
+    ]
+    for i in 0..row.len() { out[i] = row[i] }
+    1
+}
+
+@export("rank_info")
+pub fn rank_info(pr: u32, mut out: [f64]) -> u32 {
+    let r = rank_of(pr)
+    out[0] = r.level.to_f64()
+    out[1] = r.rank.to_f64()
+    out[2] = r.tier.to_f64()
+    out[3] = r.cost.to_f64()
+    out[4] = r.progress.to_f64()
+    1
+}
+
+@export("rank_settle")
+pub fn rank_settle(pr: u32, phases_cleared: u32, ranked_kills: u32, mut out: [f64]) -> u32 {
+    let r = settle(pr, phases_cleared, ranked_kills)
+    out[0] = r.phase_pr.to_f64()
+    out[1] = r.kill_pr.to_f64()
+    out[2] = r.cost.to_f64()
+    out[3] = r.new_pr.to_f64()
+    1
+}
+
+/// Never called. A build keeps only what its root reaches, so the root names every export.
+@export("game_root")
+pub fn root(flag: u32) -> u32 {
+    if flag == 1 {
+        let numbers: Vec<f64> = []
+        let rows: Vec<f32> = []
+        let game = game_new(1, 1)
+        let _ = game_enter_phase(game, 1, 1)
+        let _ = game_step(game, 0.0, 0.0, 0.0, 0.0, 0, 0, 0.0, 0.0)
+        let _ = game_state(game, mut numbers)
+        let _ = game_blocks(game, mut rows)
+        let _ = game_zombies(game, mut rows)
+        let _ = game_corpses(game, mut rows)
+        let _ = game_bullets(game, mut rows)
+        let _ = game_bombs(game, mut rows)
+        let _ = game_events(game, mut rows)
+        let _ = game_config(mut numbers)
+        let _ = rank_info(0, mut numbers)
+        let _ = rank_settle(0, 0, 0, mut numbers)
+        let _ = game_free(game)
+    }
+    flag
+}

@@ -1,0 +1,58 @@
+import { readFileSync } from 'node:fs';
+import { expect, it } from 'vitest';
+import { loadRules, type SimInput } from '../src/sim';
+
+// The rules have their own tests, in Blood. These check the bridge: that each number arrives in the right place.
+const rules = await loadRules(readFileSync(new URL('../src/zombie.wasm', import.meta.url)));
+const still: SimInput = { moveX: 0, moveZ: 0, aimX: 0, aimZ: 0, firing: false, bomb: null };
+
+it('reads the configuration and the ranking', () => {
+  expect(rules.config.step).toBeCloseTo(1 / 60);
+  expect(rules.config.zombies.tank).toEqual({ radius: 0.85, height: 2.6 });
+  expect(rules.rank(2950)).toEqual({ level: 29, rank: 5, tier: 5, entryCost: 100, progress: 50 });
+  expect(rules.settle(505, 1, 20)).toEqual({ phasePr: 10, killPr: 1, cost: 20, newPr: 496, delta: -9 });
+});
+
+it('plays: moves, shoots, bombs and reports it all', () => {
+  const sim = rules.newMatch(1, 7);
+  const before = sim.state();
+  expect(before).toMatchObject({ phase: 1, status: 'running', hp: 100, holdSeconds: 10, size: 72, phasesCleared: 0 });
+  expect(before.player).toMatchObject(before.start);
+  expect(sim.blocks().length).toBeGreaterThan(20);
+  expect(sim.zombies().length).toBe(23);
+  const { x, z } = before.player;
+  sim.step({ ...still, moveX: 1, aimX: x, aimZ: z - 10, firing: true, bomb: { x: x + 3, z: z - 6 } });
+  const after = sim.state();
+  expect(after.player.x).toBeGreaterThan(x);
+  expect(after.bombCooldown).toBe(8);
+  expect(sim.bombs()[0].x).toBeCloseTo(x + 3);
+  expect(sim.bullets()[0].dz).toBeCloseTo(-1, 2);
+  expect(sim.takeEvents().map((e) => e.type)).toEqual(['shot']);
+  expect(sim.takeEvents()).toEqual([]);
+  for (let i = 0; i < 40; i++) sim.step(still);
+  expect(sim.takeEvents().some((e) => e.type === 'explosion')).toBe(true);
+  sim.enterPhase(4, 9);
+  expect(sim.state()).toMatchObject({ phase: 4, holdSeconds: 13, phasesCleared: 3 });
+  sim.free();
+});
+
+it('keeps 300 zombies well under the 16 ms of a frame', () => {
+  let sim = rules.newMatch(60, 9);
+  const times: number[] = [];
+  for (let i = 0; times.length < 600 && i < 6000; i++) {
+    // Starts over whenever the horde kills the player.
+    if (sim.state().status === 'dead') {
+      sim.free();
+      sim = rules.newMatch(60, 9 + i);
+    }
+    const t = performance.now();
+    sim.step({ ...still, aimX: Math.sin(i / 30) * 40, aimZ: Math.cos(i / 30) * 40, firing: true });
+    const alive = sim.zombies().length;
+    if (alive >= 280) times.push(performance.now() - t);
+  }
+  sim.free();
+  expect(times.length).toBe(600);
+  times.sort((a, b) => a - b);
+  console.log(`280 to 300 zombies: median ${times[300].toFixed(2)} ms, p99 ${times[594].toFixed(2)} ms`);
+  expect(times[300]).toBeLessThan(4);
+});

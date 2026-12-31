@@ -1,0 +1,151 @@
+namespace zombie
+
+const GRAVITY: f32 = 18.0
+const FRICTION: f32 = 0.8
+const SPIN_DAMPING: f32 = 1.5
+const CONTACT_ROUNDS: u64 = 4
+
+/// A dead zombie: a rigid capsule that tumbles over the ground, the obstacles and the walls. It blocks nobody.
+@derive(Copy)
+pub struct Corpse {
+    id: u32
+    kind: Kind
+    position: math.Vec3
+    rotation: math.Quat
+    velocity: math.Vec3
+    /// Radians per second around each world axis.
+    spin: math.Vec3
+    age: f64 = 0.0
+}
+
+@derive(Copy)
+struct Shape {
+    radius: f32
+    /// From the center of the capsule to the center of each round end.
+    arm: f32
+    inv_mass: f32
+    inv_axial: f32
+    inv_across: f32
+}
+
+fn Shape.of(kind: Kind) -> Shape {
+    let spec = kind.spec()
+    let r = spec.radius
+    let h = spec.height
+    // Inertia of a cylinder of the same size.
+    let axial = spec.mass * r * r / 2.0
+    let across = spec.mass * (3.0 * r * r + h * h) / 12.0
+    Shape {
+        radius: r.to_f32()
+        arm: (h / 2.0 - r).to_f32()
+        inv_mass: (1.0 / spec.mass).to_f32()
+        inv_axial: (1.0 / axial).to_f32()
+        inv_across: (1.0 / across).to_f32()
+    }
+}
+
+/// How much spin a torque gives: more around the long axis than across it.
+fn Shape.spin_from(s: Shape, axis: math.Vec3, torque: math.Vec3) -> math.Vec3 {
+    torque.scale(s.inv_across).add(axis.scale(axis.dot(torque) * (s.inv_axial - s.inv_across)))
+}
+
+pub fn Corpse.step(mut c: Corpse, map: GameMap, dt: f32) {
+    let shape = Shape.of(c.kind)
+    c.velocity.y -= GRAVITY * dt
+    c.spin = c.spin.scale(1.0 / (1.0 + SPIN_DAMPING * dt))
+    let axis = c.rotation.mul_vec3(math.Vec3.Y)
+    // The capsule touches through three spheres: both ends and the middle.
+    for _ in 0..CONTACT_ROUNDS {
+        for end in -1..2i64 {
+            let offset = axis.scale(shape.arm * end.to_f32())
+            let center = c.position.add(offset)
+            if center.y < shape.radius { c.touch(shape, axis, offset, math.Vec3.Y, shape.radius - center.y) }
+            touch_walls(map, mut c, shape, axis, offset)
+            touch_blocks(map, mut c, shape, axis, offset)
+        }
+    }
+    c.position = c.position.add(c.velocity.scale(dt))
+    c.rotation = c.rotation.integrate(c.spin, dt)
+}
+
+fn touch_walls(map: GameMap, mut c: Corpse, shape: Shape, axis: math.Vec3, offset: math.Vec3) {
+    let limit = map.half().to_f32() - shape.radius
+    let center = c.position.add(offset)
+    if center.x > limit { c.touch(shape, axis, offset, math.Vec3.new(-1.0, 0.0, 0.0), center.x - limit) }
+    if center.x < -limit { c.touch(shape, axis, offset, math.Vec3.X, -limit - center.x) }
+    if center.z > limit { c.touch(shape, axis, offset, math.Vec3.new(0.0, 0.0, -1.0), center.z - limit) }
+    if center.z < -limit { c.touch(shape, axis, offset, math.Vec3.Z, -limit - center.z) }
+}
+
+fn touch_blocks(map: GameMap, mut c: Corpse, shape: Shape, axis: math.Vec3, offset: math.Vec3) {
+    let half = map.half().to_f32()
+    let at = c.position.add(offset)
+    let col = (at.x + half).floor().to_i64()
+    let row = (at.z + half).floor().to_i64()
+    let done: u32 = 0
+    // Obstacles are two cells apart, so a body that is less than a cell wide touches one at a time.
+    for r in std.num.max<i64>(row - 1, 0)..std.num.min(row + 2, map.size) {
+        for q in std.num.max<i64>(col - 1, 0)..std.num.min(col + 2, map.size) {
+            let number = map.cells[(r * map.size + q).to_u64()]
+            if number == 0 || number == done { continue }
+            done = number
+            let b = map.blocks[number.to_u64() - 1]
+            let middle = math.Vec3.new(b.x.to_f32(), b.height.to_f32() / 2.0, b.z.to_f32())
+            let extent = math.Vec3.new(b.width.to_f32() / 2.0, b.height.to_f32() / 2.0, b.depth.to_f32() / 2.0)
+            touch_block(mut c, shape, axis, offset, middle, extent)
+        }
+    }
+}
+
+fn touch_block(mut c: Corpse, shape: Shape, axis: math.Vec3, offset: math.Vec3, middle: math.Vec3, extent: math.Vec3) {
+    let center = c.position.add(offset)
+    let local = center.sub(middle)
+    let gap = local.sub(local.clamp(extent.neg(), extent))
+    let distance = gap.length()
+    if distance >= shape.radius { return }
+    if distance > 0.0001 {
+        c.touch(shape, axis, offset, gap.scale(1.0 / distance), shape.radius - distance)
+        return
+    }
+    // Center inside: out through the nearest side or the top, never through the floor.
+    let side_x = extent.x - local.x.abs()
+    let side_z = extent.z - local.z.abs()
+    let above = extent.y - local.y
+    if above <= side_x && above <= side_z {
+        c.touch(shape, axis, offset, math.Vec3.Y, above + shape.radius)
+    } else if side_x <= side_z {
+        c.touch(shape, axis, offset, math.Vec3.new((1.0f32).copysign(local.x), 0.0, 0.0), side_x + shape.radius)
+    } else {
+        c.touch(shape, axis, offset, math.Vec3.new(0.0, 0.0, (1.0f32).copysign(local.z)), side_z + shape.radius)
+    }
+}
+
+/// Solves one contact: stops the body from going in, rubs it against the surface and takes it out of there.
+fn Corpse.touch(mut c: Corpse, shape: Shape, axis: math.Vec3, offset: math.Vec3, normal: math.Vec3, depth: f32) {
+    let arm = offset.sub(normal.scale(shape.radius))
+    let speed = c.velocity.add(c.spin.cross(arm))
+    let closing = speed.dot(normal)
+    if closing < 0.0 {
+        let push = -closing / c.resistance(shape, axis, arm, normal)
+        c.push_at(shape, axis, arm, normal.scale(push))
+        let sliding = c.velocity.add(c.spin.cross(arm))
+        let along = sliding.sub(normal.scale(sliding.dot(normal)))
+        let slip = along.length()
+        if slip > 0.0001 {
+            let direction = along.scale(-1.0 / slip)
+            let stop = slip / c.resistance(shape, axis, arm, direction)
+            c.push_at(shape, axis, arm, direction.scale(stop.min(push * FRICTION)))
+        }
+    }
+    c.position = c.position.add(normal.scale((depth - 0.005).max(0.0) * 0.5))
+}
+
+/// Speed a push of 1 along `direction` gives to the point at `arm`.
+fn Corpse.resistance(_c: Corpse, shape: Shape, axis: math.Vec3, arm: math.Vec3, direction: math.Vec3) -> f32 {
+    shape.inv_mass + direction.dot(shape.spin_from(axis, arm.cross(direction)).cross(arm))
+}
+
+fn Corpse.push_at(mut c: Corpse, shape: Shape, axis: math.Vec3, arm: math.Vec3, push: math.Vec3) {
+    c.velocity = c.velocity.add(push.scale(shape.inv_mass))
+    c.spin = c.spin.add(shape.spin_from(axis, arm.cross(push)))
+}

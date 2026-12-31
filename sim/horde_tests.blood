@@ -1,0 +1,70 @@
+namespace zombie.horde_tests
+
+fn still() -> zombie.Input { zombie.Input { aim: zombie.Point { x: 0.0, z: 0.0 } } }
+
+test "the horde reaches and kills a player who stands still" {
+    for phase in [1u32, 6] {
+        let s = zombie.Sim.new(phase, 40 + phase, zombie.Totals {})
+        for _ in 0..45 * 60u64 {
+            if s.status == .Dead { break }
+            s.step(still())
+        }
+        assert s.status == .Dead
+    }
+}
+
+test "no zombie appears where the player can see it" {
+    let s = zombie.Sim.new(20, 5, zombie.Totals {})
+    while s.zombies.len() < zombie.MAX_ALIVE { assert s.spawn(.Common) }
+    let player = s.player.body.at()
+    let visible: u64 = 0
+    for z in s.zombies { if zombie.on_screen(player, z.body.at()) { visible += 1 } }
+    assert visible == 0
+}
+
+test "every kind of zombie gets around the obstacles" (seed: u64) {
+    let s = zombie.Sim.new(5, (seed.to_u32() + 1) * 101, zombie.Totals {})
+    s.level.target_alive = 0
+    s.zombies.clear()
+    for _ in 0..4u64 { assert s.spawn(.Common) && s.spawn(.Runner) && s.spawn(.Tank) }
+    // The slowest one gets the time its own path takes, plus 30% for corners and traffic.
+    let seconds: f64 = 0.0
+    for z in s.zombies {
+        let steps = s.field.distance[s.map.cell_of(z.body.at()).to_u64()].to_f64()
+        seconds = seconds.max(steps / z.speed * 1.3)
+    }
+    for _ in 0..(seconds * 60.0).to_u64() {
+        // Held in place: otherwise the horde shoves the target around the map.
+        s.totals.hp = 100.0
+        s.player.body.x = s.map.start.x
+        s.player.body.z = s.map.start.z
+        s.step(still())
+    }
+    let far: u64 = 0
+    for z in s.zombies { if z.body.at().distance(s.map.start) > 5.0 { far += 1 } }
+    assert far == 0
+}
+
+test "bodies come to rest on the ground, inside the arena and out of the obstacles" {
+    let s = zombie.Sim.new(8, 77, zombie.Totals {})
+    s.level.target_alive = 0
+    for z in mut s.zombies { z.hp = 1.0 }
+    for i in 0..s.zombies.len() {
+        let at = s.zombies[i].body.at()
+        s.bombs.push(zombie.Bomb { at: zombie.Point { x: at.x + 1.5, z: at.z + 0.5 }, time_left: 0.0 })
+    }
+    for _ in 0..150u64 { s.step(still()) }
+    assert s.corpses.len() > 40
+    let half = s.map.half().to_f32()
+    let bad: u64 = 0
+    for c in s.corpses {
+        let p = c.position
+        if !p.is_finite() || p.y < 0.2 || p.x.abs() > half || p.z.abs() > half || c.velocity.length() > 4.0 { bad += 1 }
+        for b in s.map.blocks {
+            let inside_x = (p.x.to_f64() - b.x).abs() < b.width / 2.0 - 0.1
+            let inside_z = (p.z.to_f64() - b.z).abs() < b.depth / 2.0 - 0.1
+            if inside_x && inside_z && p.y.to_f64() < b.height - 0.1 { bad += 1 }
+        }
+    }
+    assert bad == 0
+}
