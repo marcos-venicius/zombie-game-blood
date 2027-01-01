@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { KINDS, isBoss, type Config, type ZombieKind } from '../sim';
 import { CLIMB_FRAMES, climber } from './climb';
 import { createPool } from './glow';
@@ -19,7 +19,7 @@ export const STONES = ['mausoleum', 'tomb', 'headstone', 'cross', 'angel', 'dead
 export type StoneKind = (typeof STONES)[number];
 /** What the soldier sees of themself in first person: two weapons and a closed hand, which serves for both sides. */
 const OWN = ['rifle', 'minigun', 'fist'] as const;
-const ITEMS = ['medkit', 'fuel', 'minigun', 'rifle'] as const;
+const ITEMS = ['medkit', 'fuel', 'minigun', 'rifle', 'bomb'] as const;
 
 /** A walk cycle, with every vertex of every frame stored in textures. Stands with its center at half its height. */
 export interface Walker {
@@ -77,6 +77,8 @@ export interface Assets {
   own: Record<(typeof OWN)[number], Thing>;
   /** White paint on black. */
   spray: THREE.Texture;
+  /** The stick the soldier throws, seen from the side with its tip to the left. */
+  flare: THREE.Texture;
   asphalt: THREE.Texture;
   sidewalk: THREE.Texture;
   facade: THREE.Texture;
@@ -233,6 +235,8 @@ const LAYOUT: Record<(typeof ITEMS)[number], { turn: [number, number, number]; s
   fuel: { turn: [-Math.PI / 2, 0, 0], scale: 1.5, move: [0, 0, 0] },
   minigun: { turn: [0, Math.PI / 2, 0], scale: 1.5, move: [0, 0, 0.42] },
   rifle: { turn: [0, Math.PI / 2, 0], scale: 1.25, move: [0, 0.06, 0.25] },
+  // Nose down.
+  bomb: { turn: [0, 0, Math.PI / 2], scale: 2.1, move: [0, 0.6, 0] },
 };
 
 function makeThing(gltf: Gltf, kind: (typeof ITEMS)[number]): Thing {
@@ -339,7 +343,7 @@ export async function loadAssets(config: Config): Promise<Assets> {
     t.anisotropy = 8;
     return t;
   };
-  const [soldier, zombies, props, things, own, stones, spray, asphalt, sidewalk, facade, soil, gravel] = await Promise.all([
+  const [soldier, zombies, props, things, own, stones, spray, flare, asphalt, sidewalk, facade, soil, gravel] = await Promise.all([
     model('soldier'),
     Promise.all(KINDS.map(model)),
     Promise.all(PROPS.map(model)),
@@ -347,6 +351,7 @@ export async function loadAssets(config: Config): Promise<Assets> {
     Promise.all(OWN.map((k) => model(`fp-${k}`))),
     Promise.all(STONES.map(model)),
     texture('spray'),
+    texture('flare'),
     texture('asphalt'),
     texture('sidewalk'),
     texture('facade'),
@@ -364,6 +369,7 @@ export async function loadAssets(config: Config): Promise<Assets> {
     items,
     own: Object.fromEntries(OWN.map((k, i) => [k, makeOwn(own[i])])) as Assets['own'],
     spray,
+    flare,
     asphalt,
     sidewalk,
     facade,
@@ -440,14 +446,21 @@ export function createFuelModel({ items }: Assets): ItemModel {
   return { root: new THREE.Group().add(item, itemLight(1, 0.34, 0.05)), item };
 }
 
-export function createBombModel(): THREE.Object3D {
-  const shell = new THREE.Mesh(new THREE.CapsuleGeometry(0.26, 0.6, 4, 12), new THREE.MeshLambertMaterial({ color: 0x4a5138 }));
-  const fins = new THREE.Mesh(
-    mergeGeometries([new THREE.BoxGeometry(0.7, 0.3, 0.04), new THREE.BoxGeometry(0.04, 0.3, 0.7)]).translate(0, 0.6, 0),
-    new THREE.MeshLambertMaterial({ color: 0x2b2e26 }),
-  );
-  const group = new THREE.Group();
-  group.add(shell, fins);
-  group.traverse((o) => (o.castShadow = true));
-  return group;
+export function createBombModel(assets: Assets): THREE.Object3D {
+  const { geometry, map } = assets.items.bomb;
+  // Its paint is darker than all around it.
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ map, color: new THREE.Color().setScalar(2) }));
+  mesh.castShadow = true;
+  return mesh;
+}
+
+/** The stick the soldier throws: turned around its length, from the cap below to the burnt tip above, with the picture of a real one around it. */
+export function createFlareModel(assets: Assets): THREE.Object3D {
+  // Radius and height, from the cap to the tip.
+  const outline = [[0, -0.3], [0.05, -0.3], [0.054, -0.29], [0.054, -0.24], [0.047, -0.235], [0.047, 0.165], [0.052, 0.17], [0.052, 0.225], [0.044, 0.23], [0.042, 0.27], [0.036, 0.3], [0.02, 0.312], [0, 0.31]];
+  const geometry = new THREE.LatheGeometry(outline.map(([x, y]) => new THREE.Vector2(x, y)), 14);
+  const { position, uv } = geometry.attributes;
+  // The picture is of one side, so it goes around twice, there and back.
+  for (let i = 0; i < position.count; i++) uv.setXY(i, 0.995 - ((position.getY(i) + 0.3) / 0.612) * 0.99, 0.08 + 0.84 * Math.abs(((uv.getX(i) * 2) % 2) - 1));
+  return new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ map: assets.flare }));
 }

@@ -43,7 +43,7 @@ export class BossMoves {
       this.lane.rotation.y = Math.atan2(live.dx, live.dz);
       setLane(this.lane, LANE_WIDTH, Math.max(1, length), charging ? 1 : live.progress, charging ? 0.6 * (1 - live.progress) : Math.min(1, live.progress * 5));
       if (Math.random() < dt * (charging ? 90 : 26))
-        this.particles.burst(charging ? 2 : 1, live.x - live.dx, 0.2, live.z - live.dz, DUST, { speed: 2.4, up: 2.6, size: 0.24, life: 0.8, gravity: 4 });
+        this.particles.burst(charging ? 2 : 1, live.x - live.dx, 0.2, live.z - live.dz, DUST, { look: 'dust', speed: 2.4, up: 2.6, size: 0.24, life: 0.8, gravity: 4 });
     }
 
     const calling = live?.act === 'call';
@@ -56,7 +56,7 @@ export class BossMoves {
       if (Math.random() < dt * 50) {
         const angle = Math.random() * 7;
         const reach = 1 + Math.random() * 1.6;
-        this.particles.burst(1, live.x + Math.cos(angle) * reach, 0.2, live.z + Math.sin(angle) * reach, Math.random() < 0.3 ? 0xb4481c : SMOKE, { speed: 0.5, up: 5.5, size: 0.2, life: 1.1, gravity: -1 });
+        this.particles.burst(1, live.x + Math.cos(angle) * reach, 0.2, live.z + Math.sin(angle) * reach, Math.random() < 0.3 ? 0xb4481c : SMOKE, { look: 'dust', speed: 0.5, up: 5.5, size: 0.2, life: 1.1, gravity: -1 });
       }
     }
 

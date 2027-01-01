@@ -51,9 +51,9 @@ export class Portals {
       const along = (Math.random() - 0.5) * 2 * HALF_WIDTH * Math.max(0.2, open);
       // Pieces fall while it breaks, and then only some dust.
       if (age < BREAKING && Math.random() < dt * 45)
-        this.particles.burst(2, x + dx * 0.25 + dz * along, Math.random() * 3.4, z + dz * 0.25 + dx * along, RUBBLE, { speed: 1.8, up: 1.5, size: 0.16, life: 0.9, gravity: 12 });
+        this.particles.burst(2, x + dx * 0.25 + dz * along, Math.random() * 3.4, z + dz * 0.25 + dx * along, RUBBLE, { look: 'chip', speed: 1.8, up: 1.5, size: 0.16, life: 0.9, gravity: 12 });
       if (Math.random() < dt * 7)
-        this.particles.burst(1, x + dx * 0.4 + dz * along, 0.3 + Math.random() * 2, z + dz * 0.4 + dx * along, DUST, { speed: 0.6, up: 0.8, size: 0.1, life: 1, gravity: -0.4 });
+        this.particles.burst(1, x + dx * 0.4 + dz * along, 0.3 + Math.random() * 2, z + dz * 0.4 + dx * along, DUST, { look: 'dust', speed: 0.6, up: 0.8, size: 0.1, life: 1, gravity: -0.4 });
     });
   }
 

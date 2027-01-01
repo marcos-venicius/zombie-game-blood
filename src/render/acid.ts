@@ -72,7 +72,7 @@ export class Acid {
       // Tumbles and wobbles like a liquid.
       drop.rotation.set(time * 7, time * 5, 0);
       drop.scale.set(1 + Math.sin(time * 31) * 0.16, 1 + Math.sin(time * 27 + 2) * 0.16, 1 + Math.sin(time * 35 + 4) * 0.16);
-      if (Math.random() < dt * 60) this.particles.burst(1, x, y, z, ACID, { speed: 0.8, up: 0.4, size: 0.13, life: 0.45, gravity: 9 });
+      if (Math.random() < dt * 60) this.particles.burst(1, x, y, z, ACID, { look: 'drop', speed: 0.8, up: 0.4, size: 0.13, life: 0.45, gravity: 9 });
       mark.position.set(spit.to.x, 0.07, spit.to.z);
       // At full size almost at once: the player needs to know how far to run.
       mark.scale.setScalar(Math.min(1, 0.55 + t * 2.5));
@@ -92,7 +92,7 @@ export class Acid {
       if (Math.random() > dt * 14 * (puddle.radius / this.config.radius) ** 2) return;
       const angle = Math.random() * 7;
       const reach = Math.sqrt(Math.random()) * puddle.radius * 0.8;
-      this.particles.burst(1, puddle.x + Math.cos(angle) * reach, 0.1, puddle.z + Math.sin(angle) * reach, ACID, { speed: 0.4, up: 2, size: 0.1, life: 0.6, gravity: 3 });
+      this.particles.burst(1, puddle.x + Math.cos(angle) * reach, 0.1, puddle.z + Math.sin(angle) * reach, ACID, { look: 'drop', speed: 0.4, up: 2, size: 0.1, life: 0.6, gravity: 3 });
     });
   }
 

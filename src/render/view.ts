@@ -7,7 +7,7 @@ import { Flames } from './flames';
 import { BossMoves } from './boss';
 import { createLamp, createTrail, glowDay, glowTime, setTrail } from './glow';
 import { HordeMesh } from './horde';
-import { AFTER_GHOST, createBombModel, createFuelModel, createMedkitModel, createMinigunItem, createMinigunModel, type Assets, type ItemModel } from './models';
+import { AFTER_GHOST, createBombModel, createFlareModel, createFuelModel, createMedkitModel, createMinigunItem, createMinigunModel, type Assets, type ItemModel } from './models';
 import { Particles } from './particles';
 import { CemeteryBuilder } from './cemetery';
 import { Graves } from './graves';
@@ -55,7 +55,7 @@ const tint = (id: number, brightness: number) =>
   color.setRGB(0.84 + ((id * 7) % 11) * 0.03, 0.84 + ((id * 5) % 13) * 0.025, 0.82 + ((id * 3) % 7) * 0.04).multiplyScalar(brightness);
 
 /** What the blood, the bombs and the marks on the ground look like. */
-const PALETTE = { blood: 0x5e1512, sparks: 0xffd9a0, bullet: 0xffe2a0, heavyBullet: 0xff9a3c, brass: 0xd8a441, fire: 0xff7a1f };
+const PALETTE = { blood: 0x5e1512, sparks: 0xffd9a0, bullet: 0xffd2a0, heavyBullet: 0xff9a3c, brass: 0xd8a441, fire: 0xff7a1f };
 
 const LIGHTS = {
   day: { sky: 0xdfe7ee, ground: 0x8d8271, ambient: 1.75, sun: 0xfff0d6, sunPower: 2.9, outside: 0x55524c, exposure: 1.25 },
@@ -172,10 +172,9 @@ export class View {
   /** The animation's own pose of the bones that drawSoldier turns. */
   private readonly poses: { bone: THREE.Object3D; pose: THREE.Quaternion }[];
   private readonly hordes = {} as Record<ZombieKind, HordeMesh>;
-  private readonly bullets: THREE.InstancedMesh;
   /** What is seen of a bullet from the eyes: a thin line of light, gone before one can follow it. */
   private readonly trails: THREE.InstancedMesh;
-  private readonly bomb = createBombModel();
+  private readonly bomb: THREE.Object3D;
   private readonly medkits: ItemModel[] = [];
   private readonly minigunItem: ItemModel[] = [];
   private readonly fuelItem: ItemModel[] = [];
@@ -236,7 +235,8 @@ export class View {
     this.portals = new Portals(this.particles);
     this.graves = new Graves(assets.gravel);
     this.bossMoves = new BossMoves(config, this.particles);
-    this.signal = new Signal(config.bomb, this.puff, this.particles);
+    this.signal = new Signal(config.bomb, this.puff, this.particles, createFlareModel(assets));
+    this.bomb = createBombModel(assets);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -254,18 +254,11 @@ export class View {
       this.scene.add(this.hordes[kind].mesh);
     }
 
-    this.bullets = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(0.09, 0.09, 1.3),
-      new THREE.MeshBasicMaterial({ color: PALETTE.bullet }),
-      MAX_BULLETS,
-    );
-    this.bullets.frustumCulled = false;
-    this.scene.add(this.bullets);
     // Two crossed sheets one meter long, from the tail at 0 to the head at 1.
     const sheet = new THREE.PlaneGeometry(1, 1).rotateX(Math.PI / 2).translate(0, 0, 0.5);
     this.trails = new THREE.InstancedMesh(
       mergeGeometries([sheet, sheet.clone().rotateZ(Math.PI / 2)]),
-      new THREE.MeshBasicMaterial({ map: trailTexture(), color: 0xffd2a0, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ map: trailTexture(), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide }),
       MAX_BULLETS,
     );
     this.trails.frustumCulled = false;
@@ -422,8 +415,8 @@ export class View {
     const fuel = sim.fuel();
     this.drawItems(this.fuelItem, fuel ? [fuel] : [], createFuelModel);
     glowTime.value = this.time;
-    this.flames.begin(this.time);
-    this.drawWalls(sim);
+    this.flames.begin(this.time, !!this.look);
+    this.drawWalls(sim, fireDt);
     this.drawSketch(sceneDt);
     this.drawBlasts(fireDt);
     this.acid.draw(sim.spits(), sim.puddles(), this.time, sceneDt);
@@ -623,7 +616,7 @@ export class View {
             this.spin = 9;
             this.shake = Math.max(this.shake, this.look ? 0.3 : 0.16);
             // An empty case, thrown to the right of the soldier. In first person, the hands throw it.
-            if (!this.look) this.particles.burst(1, e.x - e.dz * 0.4, 1.2, e.z + e.dx * 0.4, PALETTE.brass, { speed: 2.5, up: 4, size: 0.12, life: 0.7, gravity: 14 });
+            if (!this.look) this.particles.burst(1, e.x - e.dz * 0.4, 1.2, e.z + e.dx * 0.4, PALETTE.brass, { look: 'chip', speed: 2.5, up: 4, size: 0.12, life: 0.7, gravity: 14 });
           }
           // A shot must not put out the light of an explosion.
           if (this.flash.intensity > 60) break;
@@ -632,78 +625,79 @@ export class View {
           this.flash.intensity = (this.night ? 45 : 16) * (e.heavy ? 1.3 : 1);
           break;
         case 'impact':
-          if (this.look && !e.flesh) this.particles.burst(7, e.x, this.shotHeight(e.x, e.z), e.z, 0x8d867a, { speed: 1.8, up: 1.6, size: 0.05, life: 0.5, gravity: 5 });
-          this.particles.burst(e.flesh ? 3 : 4, e.x, this.shotHeight(e.x, e.z), e.z, e.flesh ? PALETTE.blood : PALETTE.sparks, { speed: 4, up: 3, size: e.flesh ? 0.11 : 0.07, life: 0.35, gravity: 14 });
+          if (this.look && !e.flesh) this.particles.burst(7, e.x, this.shotHeight(e.x, e.z), e.z, 0x8d867a, { look: 'dust', speed: 1.8, up: 1.6, size: 0.05, life: 0.5, gravity: 5 });
+          if (e.flesh) this.particles.burst(2, e.x, this.shotHeight(e.x, e.z), e.z, PALETTE.blood, { look: 'dust', speed: 1.4, up: 0.9, size: 0.13, life: 0.4, gravity: 2 });
+          this.particles.burst(5, e.x, this.shotHeight(e.x, e.z), e.z, e.flesh ? PALETTE.blood : PALETTE.sparks, { look: e.flesh ? 'drop' : 'spark', speed: 4, up: 3, size: e.flesh ? 0.11 : 0.07, life: 0.35, gravity: 14 });
           break;
         case 'kill':
           if (isBoss(e.kind)) {
-            this.particles.burst(60, e.x, 2, e.z, e.kind === 'boss' ? ACID : e.kind === 'charger' ? PALETTE.blood : ASH, { speed: 9, up: 9, size: 0.2, life: 1.2, gravity: 16 });
-            this.particles.burst(40, e.x, 2, e.z, PALETTE.blood, { speed: 7, up: 7, size: 0.2, life: 1, gravity: 16 });
+            this.particles.burst(60, e.x, 2, e.z, e.kind === 'boss' ? ACID : e.kind === 'charger' ? PALETTE.blood : ASH, { look: e.kind === 'summoner' ? 'chip' : 'drop', speed: 9, up: 9, size: 0.2, life: 1.2, gravity: 16 });
+            this.particles.burst(40, e.x, 2, e.z, PALETTE.blood, { look: 'drop', speed: 7, up: 7, size: 0.2, life: 1, gravity: 16 });
             this.shake = Math.max(this.shake, 2);
             break;
           }
-          this.particles.burst(e.kind === 'tank' ? 18 : 6, e.x, 1, e.z, e.burned ? PALETTE.fire : PALETTE.blood, { speed: 5, up: 4, size: 0.13, life: 0.5, gravity: 16 });
+          this.particles.burst(e.kind === 'tank' ? 18 : 6, e.x, 1, e.z, e.burned ? PALETTE.fire : PALETTE.blood, { look: e.burned ? 'spark' : 'drop', speed: 5, up: 4, size: 0.13, life: 0.5, gravity: 16 });
           break;
         case 'burst':
           this.splatter(e.x, e.z);
           for (const size of [0.07, 0.12, 0.2]) {
-            this.particles.burst(22, e.x, 1, e.z, SPLATTER.acid, { speed: 10 - size * 20, up: 7, size, life: 0.9, gravity: 17 });
-            this.particles.burst(8, e.x, 1, e.z, SPLATTER.flesh, { speed: 9 - size * 20, up: 8, size, life: 1, gravity: 17 });
+            this.particles.burst(22, e.x, 1, e.z, SPLATTER.acid, { look: 'drop', speed: 10 - size * 20, up: 7, size, life: 0.9, gravity: 17 });
+            this.particles.burst(8, e.x, 1, e.z, SPLATTER.flesh, { look: 'drop', speed: 9 - size * 20, up: 8, size, life: 1, gravity: 17 });
           }
           this.shake = Math.max(this.shake, 1.1 / (1 + (Math.hypot(e.x - this.focus.x, e.z - this.focus.z) / 10) ** 2));
           break;
         case 'explosion':
           this.explode(e.x, e.z);
-          this.particles.burst(40, e.x, 0.6, e.z, 0xffa04a, { speed: 13, up: 11, size: 0.13, life: 0.8, gravity: 18 });
-          this.particles.burst(24, e.x, 0.6, e.z, 0x2c2925, { speed: 8, up: 9, size: 0.24, life: 1.1, gravity: 18 });
+          this.particles.burst(40, e.x, 0.6, e.z, 0xffa04a, { look: 'spark', speed: 13, up: 11, size: 0.13, life: 0.8, gravity: 18 });
+          this.particles.burst(24, e.x, 0.6, e.z, 0x2c2925, { look: 'chip', speed: 8, up: 9, size: 0.24, life: 1.1, gravity: 18 });
           this.shake = Math.max(this.shake, 2.2 / (1 + (Math.hypot(e.x - this.focus.x, e.z - this.focus.z) / 14) ** 2));
           break;
         case 'hurt':
           this.shake = Math.max(this.shake, 0.8);
           break;
         case 'pickup':
-          this.particles.burst(14, e.x, 1.1, e.z, 0x8dffae, { speed: 3.5, up: 4, size: 0.1, life: 0.6, gravity: 7 });
+          this.particles.burst(14, e.x, 1.1, e.z, 0x8dffae, { look: 'spark', speed: 3.5, up: 4, size: 0.1, life: 0.6, gravity: 7 });
           break;
         case 'fuel':
-          this.particles.burst(16, e.x, 1.1, e.z, PALETTE.fire, { speed: 3.5, up: 4, size: 0.1, life: 0.6, gravity: 7 });
+          this.particles.burst(16, e.x, 1.1, e.z, PALETTE.fire, { look: 'spark', speed: 3.5, up: 4, size: 0.1, life: 0.6, gravity: 7 });
           break;
         case 'lit':
           this.shake = Math.max(this.shake, 0.3);
           for (let i = 0; i < 24; i++)
-            this.particles.burst(1, lerp(e.x, e.to.x, i / 23), 0.4, lerp(e.z, e.to.z, i / 23), PALETTE.sparks, { speed: 3, up: 9, size: 0.1, life: 0.9, gravity: 11 });
+            this.particles.burst(1, lerp(e.x, e.to.x, i / 23), 0.4, lerp(e.z, e.to.z, i / 23), PALETTE.sparks, { look: 'spark', speed: 3, up: 9, size: 0.1, life: 0.9, gravity: 11 });
           break;
         case 'roar':
           this.shake = Math.max(this.shake, 1.1);
           break;
         case 'spat':
-          this.particles.burst(12, e.x, 3, e.z, ACID, { speed: 4, up: 2, size: 0.12, life: 0.5, gravity: 12 });
+          this.particles.burst(12, e.x, 3, e.z, ACID, { look: 'drop', speed: 4, up: 2, size: 0.12, life: 0.5, gravity: 12 });
           break;
         case 'charged':
-          this.particles.burst(20, e.x, 0.3, e.z, DUST, { speed: 5, up: 4, size: 0.26, life: 0.9, gravity: 6 });
+          this.particles.burst(20, e.x, 0.3, e.z, DUST, { look: 'dust', speed: 5, up: 4, size: 0.26, life: 0.9, gravity: 6 });
           this.shake = Math.max(this.shake, 0.6);
           break;
         case 'crashed':
           // Pieces of what it hit.
-          for (const size of [0.1, 0.2, 0.32]) this.particles.burst(16, e.x, 1.2, e.z, size > 0.3 ? DUST : RUBBLE, { speed: 9 - size * 12, up: 8, size, life: 1.2, gravity: 15 });
+          for (const size of [0.1, 0.2, 0.32]) this.particles.burst(16, e.x, 1.2, e.z, size > 0.3 ? DUST : RUBBLE, { look: size > 0.3 ? 'dust' : 'chip', speed: 9 - size * 12, up: 8, size, life: 1.2, gravity: 15 });
           this.shake = Math.max(this.shake, 2 / (1 + (Math.hypot(e.x - this.focus.x, e.z - this.focus.z) / 14) ** 2));
           break;
         case 'called':
           this.shake = Math.max(this.shake, 0.5);
           break;
         case 'splash':
-          this.particles.burst(26, e.x, 0.2, e.z, ACID, { speed: 5.5, up: 6, size: 0.14, life: 0.7, gravity: 16 });
+          this.particles.burst(26, e.x, 0.2, e.z, ACID, { look: 'drop', speed: 5.5, up: 6, size: 0.14, life: 0.7, gravity: 16 });
           break;
         case 'armed':
-          this.particles.burst(24, e.x, 1.1, e.z, 0xffb545, { speed: 4.5, up: 5, size: 0.12, life: 0.7, gravity: 8 });
+          this.particles.burst(24, e.x, 1.1, e.z, 0xffb545, { look: 'spark', speed: 4.5, up: 5, size: 0.12, life: 0.7, gravity: 8 });
           break;
         case 'broke':
           // Pieces of barrel and casing.
-          this.particles.burst(16, e.x, 1.2, e.z, 0x4a4f54, { speed: 3.5, up: 5, size: 0.24, life: 1.1, gravity: 13 });
-          this.particles.burst(10, e.x, 1.2, e.z, PALETTE.sparks, { speed: 5, up: 5, size: 0.08, life: 0.5, gravity: 12 });
+          this.particles.burst(16, e.x, 1.2, e.z, 0x4a4f54, { look: 'chip', speed: 3.5, up: 5, size: 0.24, life: 1.1, gravity: 13 });
+          this.particles.burst(10, e.x, 1.2, e.z, PALETTE.sparks, { look: 'spark', speed: 5, up: 5, size: 0.08, life: 0.5, gravity: 12 });
           this.shake = Math.max(this.shake, 0.5);
           break;
         case 'heal':
-          this.particles.burst(26, e.x, 0.4, e.z, 0x8dffae, { speed: 1.6, up: 5, size: 0.12, life: 0.9, gravity: 2 });
+          this.particles.burst(26, e.x, 0.4, e.z, 0x8dffae, { look: 'spark', speed: 1.6, up: 5, size: 0.12, life: 0.9, gravity: 2 });
       }
     }
   }
@@ -755,7 +749,7 @@ export class View {
       const fire = c.burned ? 1 - c.age / evaporateAt : 0;
       if (fire > 0) this.flames.body(c.x, c.y, c.z, this.config.zombies[c.kind].height * 0.8, i, fire);
       if (fade > 0 && Math.random() < dt * 9)
-        this.particles.burst(1, c.x, c.y, c.z, 0x77716a, { speed: 0.7, up: 2.4, size: 0.13, life: 0.9, gravity: -1 });
+        this.particles.burst(1, c.x, c.y, c.z, 0x77716a, { look: 'dust', speed: 0.7, up: 2.4, size: 0.13, life: 0.9, gravity: -1 });
     }
     for (const kind of KINDS) this.hordes[kind].end();
   }
@@ -768,21 +762,21 @@ export class View {
   }
 
   private drawBullets(sim: Sim, heavy: boolean): void {
-    (this.bullets.material as THREE.MeshBasicMaterial).color.setHex(heavy ? PALETTE.heavyBullet : PALETTE.bullet);
-    scale.set(heavy ? 1.7 : 1, 1, heavy ? 1.5 : 1);
-    const bullets = sim.bullets();
-    const count = Math.min(MAX_BULLETS, bullets.length);
-    this.bullets.visible = !this.look;
-    this.trails.visible = !!this.look;
-    if (this.look) return this.drawTrails(bullets.slice(0, count), heavy);
-    for (let i = 0; i < count; i++) {
-      const b = bullets[i];
-      rotation.setFromEuler(euler.set(0, Math.atan2(b.dx, b.dz), 0));
-      this.bullets.setMatrixAt(i, matrix.compose(position.set(b.x, this.config.gunHeight, b.z), rotation, scale));
+    const bullets = sim.bullets().slice(0, MAX_BULLETS);
+    (this.trails.material as THREE.MeshBasicMaterial).color.setHex(heavy ? PALETTE.heavyBullet : PALETTE.bullet);
+    if (this.look) this.drawTrails(bullets, heavy);
+    else {
+      // From above, a bright head with a tail that fades.
+      const [wide, long] = heavy ? [0.42, 3] : [0.28, 2.3];
+      bullets.forEach((b, i) => {
+        rotation.setFromEuler(euler.set(0, Math.atan2(b.dx, b.dz), 0));
+        position.set(b.x - b.dx * (long - 0.65), this.config.gunHeight, b.z - b.dz * (long - 0.65));
+        this.trails.setMatrixAt(i, matrix.compose(position, rotation, scale.set(wide, wide, long)));
+      });
     }
     scale.setScalar(1);
-    this.bullets.count = count;
-    this.bullets.instanceMatrix.needsUpdate = true;
+    this.trails.count = bullets.length;
+    this.trails.instanceMatrix.needsUpdate = true;
   }
 
   /** From the barrel to the middle of the screen, `far` meters ahead. */
@@ -807,9 +801,6 @@ export class View {
       const size = wide * (1 + far * 0.04);
       this.trails.setMatrixAt(i, matrix.compose(tail, rotation, scale.set(size, size, long)));
     });
-    scale.setScalar(1);
-    this.trails.count = bullets.length;
-    this.trails.instanceMatrix.needsUpdate = true;
   }
 
   /** They float and turn, and blink when about to go away. */
@@ -830,7 +821,7 @@ export class View {
     });
   }
 
-  private drawWalls(sim: Sim): void {
+  private drawWalls(sim: Sim, dt: number): void {
     const walls = sim.walls();
     while (this.scorches.length < walls.length) {
       const layer = (color: number, width: number, opacity: number, blending: THREE.Blending, y: number) => {
@@ -846,6 +837,10 @@ export class View {
     this.scorches.forEach((scorch, i) => (scorch.visible = i < walls.length));
     walls.forEach((wall, i) => {
       this.flames.wall(wall);
+      if (this.look && Math.random() < dt * 22) {
+        const at = Math.random();
+        this.particles.burst(1, lerp(wall.from.x, wall.to.x, at), 0.6, lerp(wall.from.z, wall.to.z, at), PALETTE.fire, { look: 'spark', speed: 0.9, up: 4.5, size: 0.045, life: 1.1, gravity: 0.6 });
+      }
       const length = this.alongLine(this.scorches[i], wall);
       // The texture fades towards its edges, so it has to go past the ends.
       this.scorches[i].scale.z = length + 4;
@@ -878,7 +873,7 @@ export class View {
     // Faint until it is long enough to be lit.
     setTrail(this.sketchMesh, this.alongLine(this.sketchMesh, { from, to: end }), length < shortest ? 0.4 : 1);
     this.sketchMesh.position.y = 0.07;
-    if (Math.random() < dt * 40) this.particles.burst(1, end.x, 0.15, end.z, Math.random() < 0.5 ? PALETTE.sparks : PALETTE.fire, { speed: 1.6, up: 4.5, size: 0.09, life: 0.6, gravity: 8 });
+    if (Math.random() < dt * 40) this.particles.burst(1, end.x, 0.15, end.z, Math.random() < 0.5 ? PALETTE.sparks : PALETTE.fire, { look: 'spark', speed: 1.6, up: 4.5, size: 0.09, life: 0.6, gravity: 8 });
   }
 
   /** The height of the car or container at a point, or 0 on the open ground. */

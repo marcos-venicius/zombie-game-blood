@@ -191,8 +191,10 @@ export class Hands {
     this.rig.add(this.rifle, this.minigun, this.flash, this.shot);
     this.scene.add(this.sky, this.sun, this.sun.target, this.rig);
     this.sun.position.set(-0.7, 1.6, 0.5);
-    const brass = new THREE.MeshLambertMaterial({ color: 0xa87c34, emissive: 0x1c1204 });
-    const shape = new THREE.CylinderGeometry(0.0042, 0.005, 0.03, 8);
+    const brass = new THREE.MeshStandardMaterial({ color: 0x9a7436, metalness: 0.85, roughness: 0.34, side: THREE.DoubleSide });
+    // An empty rifle case: the rim, the groove, the body, the shoulder and the open neck.
+    const outline = [[0, -0.015], [0.0048, -0.015], [0.0048, -0.0138], [0.0039, -0.0132], [0.0039, -0.0124], [0.0048, -0.0116], [0.0045, 0.0062], [0.0031, 0.0092], [0.0031, 0.015]];
+    const shape = new THREE.LatheGeometry(outline.map(([x, y]) => new THREE.Vector2(x, y)), 12);
     for (let i = 0; i < CASES; i++) this.cases.push({ object: new THREE.Mesh(shape, brass), way: new THREE.Vector3(), age: 9 });
     for (let i = 0; i < SMOKES; i++) {
       const material = new THREE.SpriteMaterial({ map: puff, color: 0x9a948a, transparent: true, depthWrite: false });

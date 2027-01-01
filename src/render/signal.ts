@@ -74,13 +74,15 @@ export class Signal {
   /** Seconds since the explosion. */
   private blown = 0;
 
-  constructor(private readonly bomb: { delay: number; radius: number }, private readonly puff: THREE.Texture, private readonly particles: Particles) {
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.5, 8), new THREE.MeshLambertMaterial({ color: 0xb3261c }));
-    const tip = new THREE.Mesh(new THREE.IcosahedronGeometry(0.11, 1).translate(0, 0.3, 0), new THREE.MeshBasicMaterial({ color: 0xffd0b0 }));
+  constructor(private readonly bomb: { delay: number; radius: number }, private readonly puff: THREE.Texture, private readonly particles: Particles, model: THREE.Object3D) {
+    // The fire at the tip: a small white heart inside a red light.
+    const heart = new THREE.Sprite(new THREE.SpriteMaterial({ map: puff, color: 0xffd9c0, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+    heart.position.y = 0.36;
+    heart.scale.setScalar(0.42);
     const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: puff, color: RED, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
     halo.position.y = 0.3;
     halo.scale.setScalar(1.5);
-    this.stick.add(tube, tip, halo);
+    this.stick.add(model, heart, halo);
 
     this.glow = createPool(bomb.radius, [0.95, 0.07, 0.03], [1, 0.62, 0.42], 0.62, 1);
     this.light = new THREE.PointLight(RED, 0, bomb.radius * 2.4);
@@ -130,7 +132,7 @@ export class Signal {
       this.light.intensity = (night ? 130 : 90) * (landed ? strength : 0.35) * (1 + Math.sin(time * 27) * 0.14 + Math.sin(time * 43) * 0.08);
 
       const { x, y, z } = stick.position;
-      if (Math.random() < dt * 70) this.particles.burst(1, x, y + 0.15, z, Math.random() < 0.4 ? 0xffd9a0 : RED, { speed: landed ? 2.4 : 0.8, up: landed ? 4 : 0.5, size: 0.1, life: 0.45, gravity: 9 });
+      if (Math.random() < dt * 70) this.particles.burst(1, x, y + 0.15, z, Math.random() < 0.4 ? 0xffd9a0 : RED, { look: 'spark', speed: landed ? 2.4 : 0.8, up: landed ? 4 : 0.5, size: 0.1, life: 0.45, gravity: 9 });
       this.untilSmoke = landed ? this.untilSmoke - dt : 0;
       while (landed && dt > 0 && this.untilSmoke <= 0) {
         this.untilSmoke += SMOKE_EVERY;
