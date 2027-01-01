@@ -1,5 +1,6 @@
 import type { Config, Point, Sim, SimEvent, State, Zombie, ZombieKind } from './sim';
 import { isNight } from './phase';
+import { BOMB_DROP, LANDING } from './render/signal';
 
 /** To change a sound, replace its file in src/assets/sounds. */
 const FILES = import.meta.glob<string>('./assets/sounds/*.mp3', { eager: true, query: '?url', import: 'default' });
@@ -15,6 +16,8 @@ const SOUNDS = {
   ricochet: { files: ['ricochet'], gain: 0.16, voices: 3, gap: 0.08 },
   fall: { files: ['fall'], gain: 0.32, voices: 5, gap: 0.05 },
   explosion: { files: ['explosion'], gain: 1, voices: 3, gap: 0.1 },
+  flare: { files: ['flare'], gain: 0.6, voices: 1, gap: 0.3 },
+  smoke: { files: ['smoke'], gain: 0.5, voices: 1, gap: 0.3 },
   whistle: { files: ['whistle'], gain: 0.22, voices: 2, gap: 0.1 },
   step: { files: ['step1', 'step2', 'step3'], gain: 0.16, voices: 3, gap: 0.1 },
   stomp: { files: ['stomp'], gain: 0.5, voices: 3, gap: 0.2 },
@@ -142,7 +145,8 @@ export class Sound {
   private walked = 0;
   private stomped = 0;
   private untilGroan = 1;
-  private bombs = 0;
+  /** Seconds since the flare was thrown. Before the throw, it has no age. */
+  private bombAge = Infinity;
   private status: State['status'] = 'running';
 
   constructor(private readonly config: Config, volume: number, music: number) {
@@ -215,9 +219,17 @@ export class Sound {
       else this.play(e.type);
     }
 
-    const bombs = sim.bombs();
-    if (bombs.length > this.bombs) this.play('whistle', this.from(player, bombs[bombs.length - 1], 40), 1, this.config.bomb.fall);
-    this.bombs = bombs.length;
+    const [bomb] = sim.bombs();
+    if (bomb) {
+      const { delay } = this.config.bomb;
+      const age = delay - bomb.timeLeft;
+      const before = this.bombAge > age ? -1 : this.bombAge;
+      const reached = (moment: number) => before < moment && age >= moment;
+      if (reached(0)) this.play('flare');
+      if (reached(LANDING)) this.play('smoke', this.from(player, bomb, 30));
+      if (reached(delay - BOMB_DROP)) this.play('whistle', this.from(player, bomb, 40), 1, BOMB_DROP);
+      this.bombAge = age;
+    } else this.bombAge = Infinity;
 
     if (state.status !== this.status) {
       if (state.status === 'cleared') this.play('cleared');

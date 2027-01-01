@@ -68,8 +68,8 @@ pub const BULLET_SPREAD: f64 = 0.025
 pub const GUN_HEIGHT: f64 = 1.0
 
 pub const BOMB_COOLDOWN: f64 = 8.0
-/// Seconds between the click and the explosion.
-pub const BOMB_FALL: f64 = 0.55
+/// Seconds between the click and the explosion: the flare is thrown, smokes, and the bomb falls on it.
+pub const BOMB_DELAY: f64 = 1.5
 pub const BOMB_RADIUS: f64 = 5.5
 pub const BOMB_DAMAGE: f64 = 260.0
 pub const BOMB_KNOCKBACK: f64 = 16.0

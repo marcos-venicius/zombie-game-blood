@@ -30,7 +30,7 @@ it('plays: moves, shoots, bombs and reports it all', () => {
   expect(sim.bullets()[0].dz).toBeCloseTo(-1, 2);
   expect(sim.takeEvents().map((e) => e.type)).toEqual(['shot']);
   expect(sim.takeEvents()).toEqual([]);
-  for (let i = 0; i < 40; i++) sim.step(still);
+  for (let i = 0; i < 95; i++) sim.step(still);
   expect(sim.takeEvents().some((e) => e.type === 'explosion')).toBe(true);
   sim.enterPhase(4, 9);
   expect(sim.state()).toMatchObject({ phase: 4, holdSeconds: 13, phasesCleared: 3 });

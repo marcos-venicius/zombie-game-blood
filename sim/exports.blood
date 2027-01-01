@@ -325,7 +325,7 @@ pub fn game_config(mut out: [f64]) -> u32 {
     let tank = Kind.Tank.spec()
     let boss = Kind.Boss.spec()
     let row: [f64; 31] = [
-        STEP, PLAYER_RADIUS, PLAYER_HEIGHT, PLAYER_HP, GUN_HEIGHT, BOMB_COOLDOWN, BOMB_FALL, BOMB_RADIUS, ZONE_RADIUS,
+        STEP, PLAYER_RADIUS, PLAYER_HEIGHT, PLAYER_HP, GUN_HEIGHT, BOMB_COOLDOWN, BOMB_DELAY, BOMB_RADIUS, ZONE_RADIUS,
         MAX_ALIVE.to_f64(), MAX_CORPSES.to_f64(), CORPSE_SECONDS, EVAPORATE_SECONDS,
         common.radius, common.height, runner.radius, runner.height, tank.radius, tank.height,
         MEDKITS_CARRIED.to_f64(), MEDKIT_HEAL, MEDKIT_USE, MINIGUN_SHOTS.to_f64(),

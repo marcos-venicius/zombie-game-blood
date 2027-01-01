@@ -47,8 +47,15 @@ test "a bomb blasts a group, spares the player and has a cooldown" {
     s.step(input)
     assert s.bombs.len() == 1
     run(mut s, 1.0, input)
+    assert s.totals.kills == 0 && s.bombs.len() == 1
+    // They walk while the flare smokes.
+    for i in 0..6u64 {
+        s.zombies[i].body.x = p.x - 2.5 + i.to_f64()
+        s.zombies[i].body.z = p.z - 5.0
+    }
+    run(mut s, 1.0, input)
     assert s.totals.kills == 6 && s.totals.hp == 100.0 && s.bombs.len() == 0
-    assert (s.totals.bomb_cooldown - 7.0).abs() < 0.05
+    assert (s.totals.bomb_cooldown - 6.0).abs() < 0.05
 }
 
 test "the zone fills inside, drains at half speed outside, and heals when cleared" {

@@ -38,12 +38,14 @@ A cada cinco fases não há X: há um **chefão**, e só se passa matando ele.
 | <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> | mover |
 | <kbd>Mouse</kbd> | mirar |
 | <kbd>Botão esquerdo</kbd> | atirar (segure para rajada, a munição do rifle é infinita) |
-| <kbd>Botão direito</kbd> | soltar bomba (uma sirene avisa quando ela está pronta de novo) |
+| <kbd>Botão direito</kbd> | jogar o sinalizador que chama a bomba (uma sirene avisa quando ela está pronta de novo) |
 | <kbd>E</kbd> | usar kit médico |
 | <kbd>F</kbd> | parede de fogo (segure o botão esquerdo, arraste e solte) |
 | <kbd>Esc</kbd> | pausar |
 
 - **Kits médicos** aparecem flutuando pelo mapa, e dá para guardar até três. Enquanto usa um, você anda, mas não atira.
+- **Bomba:** o soldado arremessa um sinalizador, que solta luz e fumaça vermelhas, e a bomba cai ali 1,5 segundo depois do
+  clique. Mire um pouco à frente da horda.
 - **Galões de gasolina** também aparecem no mapa, mas são mais raros, e dá para guardar dois. Cada um acende uma **parede de fogo**
   de até 14 metros: aperte <kbd>F</kbd>, arraste com o botão esquerdo e solte. Ela queima por 7 segundos, mata qualquer zumbi
   que encostar e não machuca você. Enquanto traça a linha, você anda, mas não atira.
@@ -93,7 +95,8 @@ Para mudar a versão do Blood, troque `BLOOD_VERSION` e `BLOOD_SHA256` nesse arq
 - `sim/exports.blood` e `src/sim.ts`: a ponte. As colunas de um lado precisam bater com as do outro.
 - `src/assets/`: modelos 3D (GLB) e texturas. Para trocar um modelo, substitua o arquivo mantendo o nome.
   O soldado e os zumbis precisam trazer uma animação de andar. O jogo ajusta o tamanho sozinho.
-- `src/render/models.ts`: carrega e prepara os modelos. `horde.ts` anima a horda na placa de vídeo, `flames.ts` desenha o fogo e `acid.ts`, o ácido do chefão.
+- `src/render/models.ts`: carrega e prepara os modelos. `horde.ts` anima a horda na placa de vídeo, `flames.ts` desenha o fogo,
+  `acid.ts`, o ácido do chefão, `signal.ts`, o sinalizador da bomba, e `glow.ts`, as luzes no chão.
 - `src/render/street.ts`: a avenida, com chão, prédios, carros, contêineres, barreiras e mato.
 - `src/sound.ts`: os sons e a música, com o volume de cada um. Os arquivos ficam em `src/assets/sounds/`:
   `menu.mp3`, `match.mp3` e `boss.mp3` são as músicas.

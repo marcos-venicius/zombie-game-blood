@@ -1,11 +1,13 @@
 import * as THREE from 'three';
-import { KINDS, type Block, type Config, type Item, type Line, type Sim, type SimEvent, type State, type ZombieKind } from '../sim';
+import { KINDS, type Block, type Bomb, type Config, type Item, type Line, type Sim, type SimEvent, type State, type ZombieKind } from '../sim';
 import { isNight } from '../phase';
 import { ACID, Acid } from './acid';
 import { Flames } from './flames';
+import { createTrail, glowTime, setTrail } from './glow';
 import { HordeMesh } from './horde';
 import { createBombModel, createFuelModel, createMedkitModel, createMinigunItem, createMinigunModel, type Assets, type ItemModel } from './models';
 import { Particles } from './particles';
+import { Signal, throwPose } from './signal';
 import { StreetBuilder } from './street';
 
 const CAMERA_OFFSET = new THREE.Vector3(0, 27, 12);
@@ -35,7 +37,7 @@ const tint = (id: number, brightness: number) =>
   color.setRGB(0.84 + ((id * 7) % 11) * 0.03, 0.84 + ((id * 5) % 13) * 0.025, 0.82 + ((id * 3) % 7) * 0.04).multiplyScalar(brightness);
 
 /** What the blood, the bombs and the marks on the ground look like. */
-const PALETTE = { zone: 0xd8432b, blood: 0x5e1512, sparks: 0xffd9a0, bullet: 0xffe2a0, heavyBullet: 0xff9a3c, brass: 0xd8a441, bomb: 0x1c1d1c, fire: 0xff7a1f };
+const PALETTE = { zone: 0xd8432b, blood: 0x5e1512, sparks: 0xffd9a0, bullet: 0xffe2a0, heavyBullet: 0xff9a3c, brass: 0xd8a441, fire: 0xff7a1f };
 
 const LIGHTS = {
   day: { sky: 0xdfe7ee, ground: 0x8d8271, ambient: 1.75, sun: 0xfff0d6, sunPower: 2.9, outside: 0x55524c, exposure: 1.25 },
@@ -52,12 +54,25 @@ const MIN_QUALITY = 0.6;
 
 const boneTurn = new THREE.Quaternion();
 const boneParent = new THREE.Quaternion();
+const boneFull = new THREE.Quaternion();
+const boneAt = new THREE.Vector3();
+const boneWay = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
 /** Turns a bone, and all that hangs from it, around the vertical. */
 function turnBone(bone: THREE.Object3D, angle: number): void {
   bone.parent!.getWorldQuaternion(boneParent);
   boneTurn.setFromAxisAngle(UP, angle);
+  bone.quaternion.premultiply(boneParent).premultiply(boneTurn).premultiply(boneParent.invert());
+  bone.updateMatrixWorld(true);
+}
+
+/** Points a bone at a direction, by its first child. `weight` is how much of the way it goes. */
+function aimBone(bone: THREE.Object3D, tip: THREE.Object3D, way: THREE.Vector3, weight: number): void {
+  bone.getWorldPosition(boneAt);
+  tip.getWorldPosition(boneWay).sub(boneAt).normalize();
+  bone.parent!.getWorldQuaternion(boneParent);
+  boneTurn.identity().slerp(boneFull.setFromUnitVectors(boneWay, way), weight);
   bone.quaternion.premultiply(boneParent).premultiply(boneTurn).premultiply(boneParent.invert());
   bone.updateMatrixWorld(true);
 }
@@ -104,12 +119,11 @@ export class View {
   private readonly ring: THREE.Mesh;
   private walked = 0;
   private legs = 0;
-  /** The animation's own pose of the two bones that drawSoldier turns. */
-  private readonly hipsPose = new THREE.Quaternion();
-  private readonly spinePose = new THREE.Quaternion();
+  /** The animation's own pose of the bones that drawSoldier turns. */
+  private readonly poses: { bone: THREE.Object3D; pose: THREE.Quaternion }[];
   private readonly hordes = {} as Record<ZombieKind, HordeMesh>;
   private readonly bullets: THREE.InstancedMesh;
-  private readonly bombs: { model: THREE.Object3D; marker: THREE.Mesh }[] = [];
+  private readonly bomb = createBombModel();
   private readonly medkits: ItemModel[] = [];
   private readonly minigunItem: ItemModel[] = [];
   private readonly fuelItem: ItemModel[] = [];
@@ -119,14 +133,16 @@ export class View {
   private readonly blaze = new THREE.PointLight(0xff7a2a, 0, 15);
   /** Where the next wall of fire would go, while the player draws it. */
   sketch: Line | null = null;
-  private readonly sketchMesh = new THREE.Group();
+  private readonly sketchMesh = createTrail();
   /** The one in the soldier's hands. */
-  private readonly minigun = createMinigunModel();
+  private readonly minigun: ReturnType<typeof createMinigunModel>;
   /** Turns per second of its barrels. */
   private spin = 0;
   private readonly blasts: Blast[] = [];
   private readonly puff = puffTexture();
   private readonly particles = new Particles();
+  private readonly signal: Signal;
+  private readonly leftHand = new THREE.Vector3();
   private readonly acid: Acid;
   private readonly flash = new THREE.PointLight(0xffc766, 0, 9);
   private readonly zoneFill: THREE.Mesh;
@@ -156,6 +172,7 @@ export class View {
   constructor(canvas: HTMLCanvasElement, private readonly config: Config, private readonly assets: Assets) {
     this.street = new StreetBuilder(assets);
     this.acid = new Acid(config.acid, this.particles);
+    this.signal = new Signal(config.bomb, this.puff, this.particles);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -165,7 +182,7 @@ export class View {
     Object.assign(this.sun.shadow.camera, { left: -34, right: 34, top: 30, bottom: -30, near: 1, far: 90 });
     this.sun.shadow.bias = -0.001;
     this.sun.shadow.normalBias = 0.04;
-    this.scene.add(this.sky, this.sun, this.sun.target, this.torch, this.torch.target, this.flare, ...this.lampLights, assets.soldier.root, this.particles.mesh, this.flash, this.blaze, this.flames.mesh, this.acid.group, this.sketchMesh, this.arena);
+    this.scene.add(this.sky, this.sun, this.sun.target, this.torch, this.torch.target, this.flare, ...this.lampLights, assets.soldier.root, this.particles.mesh, this.flash, this.blaze, this.flames.mesh, this.acid.group, this.signal.group, this.bomb, this.sketchMesh, this.arena);
 
     const capacity = config.maxAlive + config.maxCorpses;
     for (const kind of KINDS) {
@@ -202,15 +219,12 @@ export class View {
     );
     this.scene.add(this.ring);
 
-    const mark = (geometry: THREE.BufferGeometry, opacity: number) =>
-      new THREE.Mesh(geometry.rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: PALETTE.fire, transparent: true, opacity, depthWrite: false, depthTest: false }));
-    // The line, then one ring for each end.
-    this.sketchMesh.add(mark(new THREE.PlaneGeometry(0.5, 1), 0.6), mark(new THREE.RingGeometry(0.4, 0.62, 32), 0.95), mark(new THREE.RingGeometry(0.4, 0.62, 32), 0.95));
     this.sketchMesh.visible = false;
 
+    this.minigun = createMinigunModel(assets);
     assets.soldier.root.add(this.minigun.root);
-    this.hipsPose.copy(assets.soldier.hips.quaternion);
-    this.spinePose.copy(assets.soldier.spine.quaternion);
+    const { hips, spine, leftArm, leftForearm } = assets.soldier;
+    this.poses = [hips, spine, leftArm, leftForearm].map((bone) => ({ bone, pose: bone.quaternion.clone() }));
     this.resize();
   }
 
@@ -268,6 +282,7 @@ export class View {
     this.zone.visible = !boss;
     this.focus.set(player.x, 0, player.z);
     this.closeUp = this.shake = this.fall = 0;
+    this.signal.reset();
     this.blocks = blocks;
   }
 
@@ -302,17 +317,20 @@ export class View {
 
     const px = lerp(player.prevX, player.x, alpha);
     const pz = lerp(player.prevZ, player.z, alpha);
-    this.drawSoldier(state, px, pz, dt);
+    const [bomb] = sim.bombs();
+    this.drawSoldier(state, px, pz, dt, this.signal.age(bomb));
     this.drawBullets(sim, state.minigun > 0);
-    this.drawBombs(sim);
+    this.drawBomb(bomb);
+    this.signal.draw(bomb, bomb ? this.heightAt(bomb.x, bomb.z) : 0, this.leftHand, this.night, this.time, sceneDt);
     this.drawItems(this.medkits, sim.medkits(), createMedkitModel);
     const minigun = sim.minigun();
     this.drawItems(this.minigunItem, minigun ? [minigun] : [], createMinigunItem);
     const fuel = sim.fuel();
     this.drawItems(this.fuelItem, fuel ? [fuel] : [], createFuelModel);
+    glowTime.value = this.time;
     this.flames.begin(this.time);
     this.drawWalls(sim);
-    this.drawSketch();
+    this.drawSketch(sceneDt);
     this.drawBlasts(fireDt);
     this.acid.draw(sim.spits(), sim.puddles(), this.time, sceneDt);
     this.particles.update(sceneDt);
@@ -377,8 +395,8 @@ export class View {
   }
 
   /** The body aims at the mouse while the legs follow the way it walks. */
-  private drawSoldier({ player, status, minigun }: State, x: number, z: number, dt: number): void {
-    const { root, scene, mixer, action, gun, hand, hips, spine, rest } = this.assets.soldier;
+  private drawSoldier({ player, status, minigun }: State, x: number, z: number, dt: number, sinceThrow: number): void {
+    const { root, scene, mixer, action, gun, hand, hips, spine, leftArm, leftForearm, leftHand, rest } = this.assets.soldier;
     const dead = status === 'dead';
     if (dead && this.fall === 0) this.fallYaw = this.roomToFall(player);
     this.fall = dead ? Math.min(1, this.fall + dt / FALL_SECONDS + 0.001) : 0;
@@ -410,11 +428,9 @@ export class View {
     const cycle = this.walked - Math.floor(this.walked);
     action.time = cycle * action.getClip().duration;
     // The mixer skips bones whose pose didn't change, so undo the last turn or it would add up.
-    hips.quaternion.copy(this.hipsPose);
-    spine.quaternion.copy(this.spinePose);
+    for (const { bone, pose } of this.poses) bone.quaternion.copy(pose);
     mixer.update(0);
-    this.hipsPose.copy(hips.quaternion);
-    this.spinePose.copy(spine.quaternion);
+    for (const { bone, pose } of this.poses) pose.copy(bone.quaternion);
     // The recorded run moves forward by itself: keep the hips over the spot where the rules put the soldier.
     const body = scene.parent!;
     body.position.set(0, 0, 0);
@@ -423,8 +439,14 @@ export class View {
     body.position.set(-position.x, 0, -position.z);
     root.updateMatrixWorld(true);
     turnBone(hips, this.legs);
-    turnBone(spine, -this.legs);
+    const thrown = dead ? null : throwPose(sinceThrow);
+    turnBone(spine, -this.legs + (thrown?.chest ?? 0));
+    if (thrown) {
+      aimBone(leftArm, leftForearm, thrown.arm.applyQuaternion(root.quaternion), thrown.weight);
+      aimBone(leftForearm, leftHand, thrown.forearm.applyQuaternion(root.quaternion), thrown.weight);
+    }
     scene.updateMatrixWorld(true);
+    leftHand.getWorldPosition(this.leftHand);
     root.worldToLocal(hand.getWorldPosition(position));
     gun.position.set(position.x, position.y, position.z + 0.05);
     gun.visible = minigun <= 0;
@@ -578,9 +600,9 @@ export class View {
   }
 
   /** They float and turn, and blink when about to go away. */
-  private drawItems(models: ItemModel[], items: Item[], create: () => ItemModel): void {
+  private drawItems(models: ItemModel[], items: Item[], create: (assets: Assets) => ItemModel): void {
     while (models.length < items.length) {
-      const model = create();
+      const model = create(this.assets);
       this.scene.add(model.root);
       models.push(model);
     }
@@ -631,41 +653,32 @@ export class View {
     return Math.hypot(to.x - from.x, to.z - from.z);
   }
 
-  private drawSketch(): void {
+  /** Fuel spilled along the line, with embers at the end the player drags. */
+  private drawSketch(dt: number): void {
     this.sketchMesh.visible = !!this.sketch;
     if (!this.sketch) return;
     const { from, to } = this.sketch;
     const { shortest, longest } = this.config.wall;
     const length = Math.hypot(to.x - from.x, to.z - from.z);
     const cut = Math.min(1, longest / (length || 1));
-    const shown = this.alongLine(this.sketchMesh, { from, to: { x: lerp(from.x, to.x, cut), z: lerp(from.z, to.z, cut) } });
-    const [line, start, end] = this.sketchMesh.children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[];
-    line.scale.z = Math.max(0.001, shown);
+    const end = { x: lerp(from.x, to.x, cut), z: lerp(from.z, to.z, cut) };
     // Faint until it is long enough to be lit.
-    line.material.opacity = length < shortest ? 0.25 : 0.6;
-    start.position.z = -shown / 2;
-    end.position.z = shown / 2;
-    this.sketchMesh.position.y = 0.08;
+    setTrail(this.sketchMesh, this.alongLine(this.sketchMesh, { from, to: end }), length < shortest ? 0.4 : 1);
+    this.sketchMesh.position.y = 0.07;
+    if (Math.random() < dt * 40) this.particles.burst(1, end.x, 0.15, end.z, Math.random() < 0.5 ? PALETTE.sparks : PALETTE.fire, { speed: 1.6, up: 4.5, size: 0.09, life: 0.6, gravity: 8 });
   }
 
-  private drawBombs(sim: Sim): void {
-    const bombs = sim.bombs();
-    while (this.bombs.length < bombs.length) {
-      const marker = new THREE.Mesh(
-        new THREE.RingGeometry(this.config.bomb.radius - 0.15, this.config.bomb.radius, 48).rotateX(-Math.PI / 2),
-        new THREE.MeshBasicMaterial({ color: PALETTE.bomb, transparent: true, opacity: 0.7, depthWrite: false }),
-      );
-      const model = createBombModel();
-      this.scene.add(model, marker);
-      this.bombs.push({ model, marker });
-    }
-    this.bombs.forEach(({ model, marker }, i) => {
-      const bomb = bombs[i];
-      model.visible = marker.visible = !!bomb;
-      if (!bomb) return;
-      model.position.set(bomb.x, 0.45 + (bomb.timeLeft / this.config.bomb.fall) * 14, bomb.z);
-      marker.position.set(bomb.x, 0.05, bomb.z);
-    });
+  /** The height of the car or container at a point, or 0 on the open ground. */
+  private heightAt(x: number, z: number): number {
+    const under = this.blocks.find((b) => Math.abs(x - b.x) < b.width / 2 && Math.abs(z - b.z) < b.depth / 2);
+    return under?.height ?? 0;
+  }
+
+  /** Comes down at the end, over the red smoke. */
+  private drawBomb(bomb: Bomb | undefined): void {
+    const height = bomb ? this.signal.height(bomb) : null;
+    this.bomb.visible = height !== null;
+    if (bomb && height !== null) this.bomb.position.set(bomb.x, height, bomb.z);
   }
 
   /** A ball of fire that turns into smoke, as wide as the area it hurts. */

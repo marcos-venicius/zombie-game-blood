@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { KINDS, type Config, type ZombieKind } from '../sim';
+import { createPool } from './glow';
 
 /**
  * Loads the 3D models and textures. Everything that comes out of here has the size the rules use, and faces +Z.
@@ -12,6 +13,7 @@ const urlOf = (name: string) => FILES[`../assets/${name}`];
 
 export const PROPS = ['sedan', 'van', 'bus', 'container', 'dumpster'] as const;
 export type PropKind = (typeof PROPS)[number];
+const ITEMS = ['medkit', 'fuel', 'minigun', 'rifle'] as const;
 
 /** A walk cycle, with every vertex of every frame stored in textures. Stands with its center at half its height. */
 export interface Walker {
@@ -24,6 +26,12 @@ export interface Walker {
   rows: number;
   /** Seconds the original animation takes. */
   seconds: number;
+}
+
+/** A thing to carry, in the size and position it has in the game. */
+export interface Thing {
+  geometry: THREE.BufferGeometry;
+  map: THREE.Texture;
 }
 
 /** 1 m wide, 1 m tall and 1 m long, to be stretched over an obstacle, standing on y = 0. */
@@ -41,6 +49,10 @@ export interface Soldier {
   hand: THREE.Object3D;
   hips: THREE.Object3D;
   spine: THREE.Object3D;
+  /** The arm that throws. */
+  leftArm: THREE.Object3D;
+  leftForearm: THREE.Object3D;
+  leftHand: THREE.Object3D;
   /** Moment of the run, from 0 to 1, when the feet pass each other: the closest it gets to standing. */
   rest: number;
 }
@@ -49,6 +61,7 @@ export interface Assets {
   soldier: Soldier;
   walkers: Record<ZombieKind, Walker>;
   props: Record<PropKind, Prop>;
+  items: Record<(typeof ITEMS)[number], Thing>;
   asphalt: THREE.Texture;
   sidewalk: THREE.Texture;
   facade: THREE.Texture;
@@ -178,20 +191,31 @@ function makeProp(gltf: Gltf): Prop {
   return { geometry, map: mapOf(mesh) };
 }
 
-/** A compact rifle, pointing at +Z from the grip. */
-function makeRifle(): THREE.Object3D {
-  const part = (w: number, h: number, d: number, y: number, z: number) => new THREE.BoxGeometry(w, h, d).translate(0, y, z);
-  const tan = mergeGeometries([part(0.06, 0.1, 0.42, 0.05, 0.12), part(0.05, 0.13, 0.24, 0.02, -0.24), part(0.055, 0.07, 0.3, 0.05, 0.46)]);
-  const black = mergeGeometries([part(0.03, 0.03, 0.28, 0.06, 0.72), part(0.04, 0.05, 0.16, 0.13, 0.12), part(0.035, 0.2, 0.08, -0.08, 0.18), part(0.035, 0.12, 0.05, -0.05, 0)]);
-  const group = new THREE.Group();
-  group.add(
-    new THREE.Mesh(tan, new THREE.MeshLambertMaterial({ color: 0x5a4a38 })),
-    new THREE.Mesh(black, new THREE.MeshLambertMaterial({ color: 0x1d1f22 })),
-  );
-  return group;
+/** How each file is laid: turned, then scaled, then moved. The guns point at +Z from the grip; the others lie with their front up. */
+const LAYOUT: Record<(typeof ITEMS)[number], { turn: [number, number, number]; scale: number; move: [number, number, number] }> = {
+  medkit: { turn: [-Math.PI / 2, 0, 0], scale: 1.45, move: [0, 0, 0] },
+  fuel: { turn: [-Math.PI / 2, 0, 0], scale: 1.5, move: [0, 0, 0] },
+  minigun: { turn: [0, Math.PI / 2, 0], scale: 1.5, move: [0, 0, 0.42] },
+  rifle: { turn: [0, Math.PI / 2, 0], scale: 1.25, move: [0, 0.06, 0.25] },
+};
+
+function makeThing(gltf: Gltf, kind: (typeof ITEMS)[number]): Thing {
+  gltf.scene.updateMatrixWorld(true);
+  const mesh = meshOf(gltf.scene);
+  const { turn, scale, move } = LAYOUT[kind];
+  const geometry = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+  geometry.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(...turn))).scale(scale, scale, scale).translate(...move);
+  return { geometry, map: mapOf(mesh) };
 }
 
-function makeSoldier(gltf: Gltf, height: number): Soldier {
+/** `glow` is how much of its own light it gives, to be found in the dark. */
+function meshOfThing({ geometry, map }: Thing, glow: number): THREE.Mesh {
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ map, emissiveMap: map, emissive: 0xffffff, emissiveIntensity: glow }));
+  mesh.castShadow = true;
+  return mesh;
+}
+
+function makeSoldier(gltf: Gltf, height: number, rifle: Thing): Soldier {
   const { scene } = gltf;
   const bone = (name: string) => {
     const found = scene.getObjectByName(name);
@@ -226,10 +250,13 @@ function makeSoldier(gltf: Gltf, height: number): Soldier {
     const gap = left.getWorldPosition(new THREE.Vector3()).distanceTo(right.getWorldPosition(p));
     if (gap < closest) [closest, rest] = [gap, i / 40];
   }
-  const gun = makeRifle();
+  const gun = meshOfThing(rifle, 0.25);
   root.add(body, gun);
   root.traverse((o) => (o.castShadow = true));
-  return { root, scene, mixer, action, gun, hand: bone('RightHand'), hips: bone('Hips'), spine: bone('Spine02'), rest };
+  return {
+    root, scene, mixer, action, gun, hand: bone('RightHand'), hips: bone('Hips'), spine: bone('Spine02'),
+    leftArm: bone('LeftArm'), leftForearm: bone('LeftForeArm'), leftHand: bone('LeftHand'), rest,
+  };
 }
 
 export async function loadAssets(config: Config): Promise<Assets> {
@@ -243,20 +270,23 @@ export async function loadAssets(config: Config): Promise<Assets> {
     t.anisotropy = 8;
     return t;
   };
-  const [soldier, zombies, props, asphalt, sidewalk, facade] = await Promise.all([
+  const [soldier, zombies, props, things, asphalt, sidewalk, facade] = await Promise.all([
     model('soldier'),
     Promise.all(KINDS.map(model)),
     Promise.all(PROPS.map(model)),
+    Promise.all(ITEMS.map(model)),
     texture('asphalt'),
     texture('sidewalk'),
     texture('facade'),
   ]);
+  const items = Object.fromEntries(ITEMS.map((k, i) => [k, makeThing(things[i], k)])) as Assets['items'];
   return {
-    soldier: makeSoldier(soldier, config.player.height),
+    soldier: makeSoldier(soldier, config.player.height, items.rifle),
     walkers: Object.fromEntries(
       KINDS.map((k, i) => [k, bakeWalker(zombies[i], config.zombies[k].height, WALK_FRAMES[k])]),
     ) as Record<ZombieKind, Walker>,
     props: Object.fromEntries(PROPS.map((k, i) => [k, makeProp(props[i])])) as Record<PropKind, Prop>,
+    items,
     asphalt,
     sidewalk,
     facade,
@@ -269,92 +299,66 @@ export interface ItemModel {
   item: THREE.Object3D;
 }
 
-function itemLight(color: number): THREE.Object3D {
-  const light = (geometry: THREE.BufferGeometry, opacity: number) => {
-    const mesh = new THREE.Mesh(
-      geometry.rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending }),
-    );
-    mesh.position.y = 0.05;
-    return mesh;
-  };
-  return new THREE.Group().add(light(new THREE.RingGeometry(0.92, 1.05, 40), 0.8), light(new THREE.CircleGeometry(0.92, 40), 0.2));
+/** The light an item throws on the ground below it. */
+function itemLight(...color: [number, number, number]): THREE.Object3D {
+  const hot = color.map((c) => 0.55 + c * 0.45) as [number, number, number];
+  const light = createPool(1.75, color, hot, 0.12, 0);
+  light.material.uniforms.strength.value = 1.05;
+  light.position.y = 0.05;
+  return light;
 }
 
-/** Six barrels that spin, pointing at +Z from the grip. */
-export function createMinigunModel(): { root: THREE.Group; barrels: THREE.Object3D } {
-  const metal = (color: number, glow: number, parts: THREE.BufferGeometry[]) => {
-    const mesh = new THREE.Mesh(
-      mergeGeometries(parts.map((g) => g.toNonIndexed())),
-      new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: glow }),
-    );
-    mesh.castShadow = true;
-    return mesh;
+/** In the file, in meters from its middle, where the barrels end and the body begins. */
+const BARRELS_END = 0.03;
+
+/** Its barrels spin, and point at +Z from the grip. */
+export function createMinigunModel({ items }: Assets, glow = 0.2): { root: THREE.Group; barrels: THREE.Object3D } {
+  const { geometry, map } = items.minigun;
+  const { scale, move } = LAYOUT.minigun;
+  const { position } = geometry.attributes;
+  const index = geometry.index!.array;
+  const border = move[2] - BARRELS_END * scale;
+  const parts: { barrels: number[]; body: number[] } = { barrels: [], body: [] };
+  const box = new THREE.Box3();
+  const p = new THREE.Vector3();
+  for (let i = 0; i < index.length; i += 3) {
+    const corners = [index[i], index[i + 1], index[i + 2]];
+    const isBarrel = corners.every((v) => position.getZ(v) > border);
+    parts[isBarrel ? 'barrels' : 'body'].push(...corners);
+    if (isBarrel) for (const v of corners) box.expandByPoint(p.fromBufferAttribute(position, v));
+  }
+  const axis = box.getCenter(new THREE.Vector3()).setZ(0);
+  const piece = (corners: number[]) => {
+    const part = geometry.clone();
+    part.setIndex(corners);
+    return meshOfThing({ geometry: part, map }, glow);
   };
-  const tube = (radius: number, length: number, x: number, y: number, z: number) =>
-    new THREE.CylinderGeometry(radius, radius, length, 10).rotateX(Math.PI / 2).translate(x, y, z);
-  const box = (w: number, h: number, d: number, x: number, y: number, z: number) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
-  const around = Array.from({ length: 6 }, (_, i) => [Math.cos((i * Math.PI) / 3) * 0.065, Math.sin((i * Math.PI) / 3) * 0.065]);
-  const barrels = new THREE.Group().add(
-    metal(0x5c6166, 0.12, around.map(([x, y]) => tube(0.024, 0.85, x, y, 0.72))),
-    metal(0x24272a, 0.1, [tube(0.105, 0.05, 0, 0, 0.5), tube(0.105, 0.05, 0, 0, 0.82), tube(0.1, 0.04, 0, 0, 1.12)]),
-  );
-  const root = new THREE.Group().add(
-    barrels,
-    metal(0x34393a, 0.12, [tube(0.125, 0.42, 0, 0, 0.12), tube(0.09, 0.16, 0, 0, -0.16), box(0.05, 0.16, 0.05, 0, 0.17, 0.02), box(0.05, 0.16, 0.05, 0, 0.17, 0.26), box(0.06, 0.05, 0.36, 0, 0.26, 0.14)]),
-    metal(0x59603c, 0.12, [box(0.24, 0.26, 0.32, -0.24, -0.1, 0.06)]),
-    metal(0xc8963c, 0.25, [0, 1, 2, 3].map((i) => box(0.12, 0.03, 0.045, -0.15, 0.06 + i * 0.012, -0.04 + i * 0.06))),
-  );
-  return { root, barrels };
+  const turning = piece(parts.barrels);
+  turning.position.copy(axis).negate();
+  const barrels = new THREE.Group().add(turning);
+  barrels.position.copy(axis);
+  return { root: new THREE.Group().add(barrels, piece(parts.body)), barrels };
 }
 
 /** The minigun waiting on the map. */
-export function createMinigunItem(): ItemModel {
-  const item = createMinigunModel().root;
-  item.children.forEach((part) => (part.position.z -= 0.45));
-  item.scale.setScalar(1.7);
-  return { root: new THREE.Group().add(item, itemLight(0xffb545)), item };
+export function createMinigunItem(assets: Assets): ItemModel {
+  const gun = createMinigunModel(assets, 0.35).root;
+  gun.children.forEach((part) => (part.position.z -= LAYOUT.minigun.move[2]));
+  // On its side, because from above it is only a thin line.
+  gun.rotation.z = 1.15;
+  gun.scale.setScalar(1.9);
+  const item = new THREE.Group().add(gun);
+  return { root: new THREE.Group().add(item, itemLight(1, 0.62, 0.14)), item };
 }
 
-
-export function createMedkitModel(): ItemModel {
-  const part = (color: number, glow: number, ...boxes: THREE.BufferGeometry[]) => {
-    const mesh = new THREE.Mesh(mergeGeometries(boxes), new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: glow, roughness: 0.55 }));
-    mesh.castShadow = true;
-    return mesh;
-  };
-  const box = (w: number, h: number, d: number, x = 0, y = 0, z = 0) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
-  const kit = new THREE.Group();
-  kit.add(
-    part(0xe9e6dc, 0.22, box(1.3, 0.2, 0.95, 0, 0.12), box(1.3, 0.2, 0.95, 0, -0.12)),
-    part(0xc8201a, 0.5, box(0.6, 0.03, 0.2, 0, 0.23), box(0.2, 0.03, 0.6, 0, 0.23), box(0.6, 0.03, 0.2, 0, -0.23), box(0.2, 0.03, 0.6, 0, -0.23)),
-    part(0x34383a, 0, box(1.26, 0.05, 0.91), box(0.5, 0.08, 0.08, 0, 0, -0.68), box(0.08, 0.08, 0.2, -0.22, 0, -0.56), box(0.08, 0.08, 0.2, 0.22, 0, -0.56), box(0.12, 0.16, 0.06, -0.38, 0, 0.49), box(0.12, 0.16, 0.06, 0.38, 0, 0.49)),
-  );
-  const root = new THREE.Group();
-  root.add(kit, itemLight(0x6dff9a));
-  return { root, item: kit };
+export function createMedkitModel({ items }: Assets): ItemModel {
+  const item = meshOfThing(items.medkit, 0.25);
+  return { root: new THREE.Group().add(item, itemLight(0.2, 0.95, 0.45)), item };
 }
 
-/** A can of fuel, lying down so its label faces the camera. */
-export function createFuelModel(): ItemModel {
-  const part = (color: number, glow: number, ...parts: THREE.BufferGeometry[]) => {
-    const mesh = new THREE.Mesh(
-      mergeGeometries(parts.map((g) => g.toNonIndexed())),
-      new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: glow, roughness: 0.5 }),
-    );
-    mesh.castShadow = true;
-    return mesh;
-  };
-  const box = (w: number, h: number, d: number, x = 0, y = 0, z = 0) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
-  // The fold that every can of this kind has on its sides.
-  const cross = (y: number) => [0.72, -0.72].map((turn) => new THREE.BoxGeometry(0.09, 0.05, 1.1).rotateY(turn).translate(0, y, 0.06));
-  const can = new THREE.Group().add(
-    part(0xb5260f, 0.35, box(0.96, 0.42, 1.2, 0, 0, 0.06), box(0.7, 0.36, 0.16, -0.08, 0, -0.6)),
-    part(0xff9a3c, 0.6, ...cross(0.21), ...cross(-0.21)),
-    part(0x2c2e2f, 0.05, ...[-0.3, -0.1, 0.1].map((x) => box(0.07, 0.1, 0.24, x, 0, -0.76)), box(0.5, 0.1, 0.07, -0.1, 0, -0.88)),
-    part(0xd8a441, 0.3, new THREE.CylinderGeometry(0.11, 0.11, 0.24, 12).rotateX(Math.PI / 2).translate(0.34, 0, -0.64)),
-  );
-  return { root: new THREE.Group().add(can, itemLight(0xff7a1f)), item: can };
+export function createFuelModel({ items }: Assets): ItemModel {
+  const item = meshOfThing(items.fuel, 0.18);
+  return { root: new THREE.Group().add(item, itemLight(1, 0.34, 0.05)), item };
 }
 
 export function createBombModel(): THREE.Object3D {

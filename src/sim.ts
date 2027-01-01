@@ -205,7 +205,7 @@ export async function loadRules(wasm: BufferSource) {
     step: c[0],
     player: { radius: c[1], height: c[2], maxHp: c[3] },
     gunHeight: c[4],
-    bomb: { cooldown: c[5], fall: c[6], radius: c[7] },
+    bomb: { cooldown: c[5], delay: c[6], radius: c[7] },
     zoneRadius: c[8],
     maxAlive: c[9],
     maxCorpses: c[10],

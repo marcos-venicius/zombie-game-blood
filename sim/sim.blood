@@ -338,7 +338,7 @@ fn throw_bomb(mut s: Sim, input: Input) {
     s.totals.bomb_cooldown = (s.totals.bomb_cooldown - STEP).max(0.0)
     let .Some(p) = input.bomb else { return }
     if s.totals.bomb_cooldown > 0.0 { return }
-    s.bombs.push(Bomb { at: s.map.inside(p), time_left: BOMB_FALL })
+    s.bombs.push(Bomb { at: s.map.inside(p), time_left: BOMB_DELAY })
     s.totals.bomb_cooldown = BOMB_COOLDOWN
 }
 

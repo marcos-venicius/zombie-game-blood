@@ -501,7 +501,7 @@ export const Screens = {
         <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>mover</dd>
         <dt><kbd>Mouse</kbd></dt><dd>mirar</dd>
         <dt><kbd>Botão esquerdo</kbd></dt><dd>atirar</dd>
-        <dt><kbd>Botão direito</kbd></dt><dd>soltar bomba</dd>
+        <dt><kbd>Botão direito</kbd></dt><dd>chamar a bomba</dd>
         <dt><kbd>E</kbd></dt><dd>usar kit médico</dd>
         <dt><kbd>F</kbd></dt><dd>parede de fogo: arraste com o botão esquerdo</dd>
         <dt><kbd>Esc</kbd></dt><dd>pausar</dd>
