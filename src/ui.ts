@@ -35,6 +35,8 @@ function replay(el: Element, name: string): void {
 /** How long the whole HUD shows when a phase begins. */
 const FULL_HUD_MS = 2500;
 const MAX_POPS = 14;
+/** Kills in a row before the counter shows, so it isn't there all the time. */
+const STREAK_SHOWN = 5;
 /** From the ground to the screen, in pixels. */
 type Project = (x: number, z: number) => { x: number; y: number };
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -47,6 +49,7 @@ export class Hud {
   private medkits = -1;
   private fuel = -1;
   private fury = 0;
+  private times = 1;
   private compactTimer = 0;
 
   constructor(private readonly config: Config) {}
@@ -122,6 +125,7 @@ export class Hud {
     this.gauge('gun-wear', above, 0.105, sim.status === 'dead' ? 0 : sim.minigun / this.config.minigunShots);
 
     this.updateFury(sim, minigun);
+    this.updateStreak(sim, above);
 
     const ready = sim.bombCooldown <= 0;
     this.set('bomb', ready ? 'pronta' : `${Math.ceil(sim.bombCooldown)} s`);
@@ -157,6 +161,26 @@ export class Hud {
     $('fury').classList.toggle('waiting-gun', !!minigun);
     if (sim.fury < this.fury && sim.fury > 0) replay($('fury'), 'hit');
     this.fury = sim.fury;
+  }
+
+  private updateStreak({ streak, status }: State, above: { x: number; y: number }): void {
+    const { kills, times, left } = streak;
+    const on = kills >= STREAK_SHOWN;
+    $('streak').classList.toggle('on', on);
+    // Fades out with the last numbers instead of dropping to zero.
+    if (on) {
+      this.set('streak-times', `x${times}`);
+      this.set('streak-kills', `${number.format(kills)} seguidas`);
+      $('streak').dataset.times = String(times);
+    }
+    this.fill('streak-bar', left);
+    $('streak').classList.toggle('ending', on && left < 0.35);
+    if (times > this.times && status === 'running') {
+      replay($('streak'), 'up');
+      this.float({ x: above.x, y: above.y - innerHeight * 0.13 }, `Pontos x${times}`, 'streak');
+      cue('tick', 0.8 + times * 0.2, 1.6);
+    } else if (times < this.times) replay($('streak'), 'hit');
+    this.times = times;
   }
 
   /** An arrow that rides the edge of the screen while its target is out of sight. */

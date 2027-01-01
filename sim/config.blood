@@ -55,6 +55,11 @@ pub const FURY_FIRST: u32 = 25
 pub const FURY_MORE: u32 = 15
 /// Share of the fury kept after a hit.
 pub const FURY_KEPT: f64 = 0.5
+/// Kills in a row that multiply the points of each kill by 2, 3 and 4.
+pub const STREAK_STEPS: [u32; 3] = [10, 25, 50]
+/// Seconds without a kill that end a streak, and how long it lasts when a phase begins, with everyone still far.
+pub const STREAK_SECONDS: f64 = 3.0
+pub const STREAK_NEW_PHASE: f64 = 6.0
 /// Where the minigun lands, away from the player, and the seconds it waits there.
 pub const MINIGUN_NEAREST: f64 = 13.0
 pub const MINIGUN_FARTHEST: f64 = 17.0

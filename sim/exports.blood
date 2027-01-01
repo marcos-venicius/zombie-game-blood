@@ -83,7 +83,7 @@ pub fn game_state(game: u64, mut out: [f64]) -> u32 {
             boss_left = boss.hp
             boss_at = boss.body.at()
         }
-        let row: [f64; 37] = [
+        let row: [f64; 40] = [
             s.phase.to_f64(), status, s.held, s.hold_seconds, if s.in_zone { 1.0 } else { 0.0 }, s.totals.bomb_cooldown,
             s.totals.hp, s.totals.score.to_f64(), s.totals.kills.to_f64(), s.totals.ranked_kills.to_f64(), s.phases_cleared().to_f64(),
             s.player.body.x, s.player.body.z, s.player.before.x, s.player.before.z, s.player.yaw,
@@ -93,6 +93,7 @@ pub fn game_state(game: u64, mut out: [f64]) -> u32 {
             s.totals.fuel.to_f64(), s.totals.fuel_in,
             s.map.rows.to_f64(),
             if s.boss_hp > 0.0 { 1.0 } else { 0.0 }, boss_left, s.boss_hp, boss_at.x, boss_at.z,
+            s.totals.streak.to_f64(), s.totals.multiplier().to_f64(), (s.totals.streak_left / STREAK_SECONDS).min(1.0),
         ]
         for i in 0..row.len() { out[i] = row[i] }
         1

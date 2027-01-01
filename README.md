@@ -52,6 +52,8 @@ A cada cinco fases não há X: há um **chefão**, e só se passa matando ele.
 - **Fúria:** cada zumbi morto enche a barra, e cada golpe levado tira metade dela. Com a barra cheia, uma **metralhadora**
   cai perto de você e espera 20 segundos. Ela atira mais rápido e mais forte, mas pesa, e quebra depois de 300 tiros.
   A cada uma que você pega na partida, a próxima pede mais 15 mortes.
+- **Sequência:** matar sem parar multiplica os pontos: x2 com 10 mortes seguidas, x3 com 25 e x4 com 50. Ela acaba com 3 segundos
+  sem matar, e cada golpe levado derruba um nível. Vale para os pontos e o recorde, não para o ranking.
 - **Portais:** de tempos em tempos, dois rombos se abrem nas paredes dos prédios, de preferência do lado oposto ao da horda, e saem
   zumbis deles mesmo com a fase cheia. Ficar sem matar ninguém faz os próximos abrirem bem mais rápido. Na luta do chefão não há portais.
 - **Chefão:** a última fase de cada nível (5, 10, 15...) não tem zona para segurar. O chefão bate como os outros zumbis,

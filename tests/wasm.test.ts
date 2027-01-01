@@ -135,6 +135,21 @@ it('keeps 300 zombies well under the 16 ms of a frame', () => {
   expect(times[300]).toBeLessThan(4);
 });
 
+it('counts kills in a row', () => {
+  const sim = rules.newMatch(1, 7);
+  expect(sim.state().streak).toEqual({ kills: 0, times: 1, left: 0 });
+  let best = sim.state().streak;
+  for (let i = 0; i < 60 * 40 && sim.state().status === 'running' && best.kills < 2; i++) {
+    const { player } = sim.state();
+    const [near] = sim.zombies().sort((a, b) => Math.hypot(a.x - player.x, a.z - player.z) - Math.hypot(b.x - player.x, b.z - player.z));
+    sim.step({ ...still, aimX: near?.x ?? 0, aimZ: near?.z ?? 0, firing: true });
+    best = sim.state().streak;
+  }
+  expect(best).toMatchObject({ kills: 2, times: 1 });
+  expect(best.left).toBeCloseTo(1, 1);
+  sim.free();
+});
+
 it('brings a boss that spits acid', () => {
   const sim = rules.newMatch(5, 7);
   const { boss } = sim.state();

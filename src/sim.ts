@@ -296,6 +296,8 @@ export async function loadRules(wasm: BufferSource) {
           fuelIn: s[30],
           /** Only in the phases with a boss, which have no zone. */
           boss: s[32] === 1 ? { hp: s[33], maxHp: s[34], x: s[35], z: s[36] } : null,
+          /** Kills in a row, what they multiply the points by, and the share of time left for the next one. */
+          streak: { kills: s[37], times: s[38], left: s[39] },
         };
       },
       step(i: SimInput): void {

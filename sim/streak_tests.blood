@@ -1,0 +1,86 @@
+namespace zombie.streak_tests
+
+/// A match where nothing gets in the way.
+fn quiet(phase: u32) -> zombie.Sim {
+    let s = zombie.Sim.new(phase, 3, zombie.Totals {})
+    s.level.target_alive = 0
+    s.zombies.clear()
+    s
+}
+
+fn still() -> zombie.Input { zombie.Input { aim: zombie.Point { x: 0.0, z: 0.0 } } }
+
+fn run(mut s: zombie.Sim, seconds: f64) {
+    for _ in 0..(seconds / zombie.STEP).round().to_u64() { s.step(still()) }
+}
+
+/// Kills this many common zombies, one per step, far from the player.
+fn kill(mut s: zombie.Sim, count: u64) {
+    for _ in 0..count {
+        assert s.spawn(.Common)
+        s.zombies[0].hp = 1.0
+        s.bombs.push(zombie.Bomb { at: s.zombies[0].body.at(), time_left: 0.0 })
+        s.step(still())
+    }
+}
+
+/// A zombie close enough to hit the player in the next step.
+fn hit(mut s: zombie.Sim) {
+    assert s.spawn(.Common)
+    s.zombies[0].body.x = s.player.body.x
+    s.zombies[0].body.z = s.player.body.z - 0.9
+    s.grace_left = 0.0
+    s.step(still())
+    s.zombies.clear()
+}
+
+test "kills in a row are worth up to four times the points" {
+    let s = quiet(1)
+    kill(mut s, 9)
+    assert s.totals.multiplier() == 1 && s.totals.score == 90
+    kill(mut s, 1)
+    assert s.totals.multiplier() == 2 && s.totals.score == 110
+    kill(mut s, 15)
+    assert s.totals.streak == 25 && s.totals.multiplier() == 3
+    kill(mut s, 25)
+    assert s.totals.multiplier() == 4
+    let before = s.totals.score
+    kill(mut s, 10)
+    assert s.totals.multiplier() == 4 && s.totals.score == before + 400
+    assert s.totals.kills == 60 && s.totals.ranked_kills == 60
+}
+
+test "a streak ends after some seconds without a kill" {
+    let s = quiet(1)
+    kill(mut s, 12)
+    run(mut s, zombie.STREAK_SECONDS - 0.1)
+    assert s.totals.streak == 12
+    kill(mut s, 1)
+    run(mut s, zombie.STREAK_SECONDS - 0.1)
+    assert s.totals.streak == 13
+    run(mut s, 0.2)
+    assert s.totals.streak == 0 && s.totals.multiplier() == 1
+}
+
+test "each blow takes one step" {
+    let s = quiet(1)
+    kill(mut s, 60)
+    for left in [3u32, 2u32, 1u32] {
+        let hp = s.totals.hp
+        hit(mut s)
+        assert s.totals.hp < hp && s.totals.multiplier() == left
+    }
+    assert s.totals.streak == 0
+}
+
+test "a streak goes on to the next phase, with time to reach someone" {
+    let s = quiet(1)
+    kill(mut s, 30)
+    let next = zombie.Sim.new(2, 8, s.totals)
+    next.level.target_alive = 0
+    next.zombies.clear()
+    run(mut next, zombie.STREAK_NEW_PHASE - 0.1)
+    assert next.totals.multiplier() == 3
+    run(mut next, 0.2)
+    assert next.totals.streak == 0
+}

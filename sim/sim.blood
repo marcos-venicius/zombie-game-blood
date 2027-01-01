@@ -156,10 +156,20 @@ pub struct Totals {
     fuel: u32 = 0
     /// Seconds until the next can of fuel appears.
     fuel_in: f64 = FUEL_FIRST
+    /// Kills in a row, and the seconds left to get the next one.
+    streak: u32 = 0
+    streak_left: f64 = 0.0
 }
 
 /// Kills that fill the fury bar.
 pub fn Totals.fury_needed(t: Totals) -> u32 { FURY_FIRST + std.num.min(t.miniguns_taken, 1000) * FURY_MORE }
+
+/// What the points of a kill are multiplied by.
+pub fn Totals.multiplier(t: Totals) -> u32 {
+    let times: u32 = 1
+    for needed in STREAK_STEPS { if t.streak >= needed { times += 1 } }
+    times
+}
 
 /// One phase: map, physics, horde and rules. Knows nothing about graphics.
 pub struct Sim {
@@ -234,6 +244,7 @@ pub fn Sim.new(phase: u32, seed: u32, totals: Totals) -> Sim {
         camera: start
         hold_seconds: zone_seconds(phase)
     }
+    if s.totals.streak > 0 { s.totals.streak_left = STREAK_NEW_PHASE }
     update_field(mut s)
     for _ in 0..(s.level.target_alive + 1) / 2 {
         let kind = s.pick_kind()
@@ -266,6 +277,7 @@ pub fn Sim.step(mut s: Sim, input: Input) {
     walk(mut s)
     burn(mut s)
     if s.status == .Running {
+        count_streak(mut s)
         attack_player(mut s)
         spit(mut s)
         move_acid(mut s)
@@ -486,7 +498,9 @@ fn damage(mut s: Sim, i: u64, amount: f64, push_x: f64, push_z: f64, lift: f64) 
     let points = s.zombies[i].kind.spec().points
     kill(mut s, i, lift)
     s.totals.kills += 1
-    s.totals.score += points
+    s.totals.streak += 1
+    s.totals.streak_left = s.totals.streak_left.max(STREAK_SECONDS)
+    s.totals.score += points * s.totals.multiplier().to_u64()
     if s.phase_kills < RANKED_KILLS_PER_PHASE { s.totals.ranked_kills += 1 }
     s.phase_kills += 1
     s.since_kill = 0.0
@@ -584,11 +598,23 @@ fn attack_player(mut s: Sim) {
         if z.attack_in > 0.0 { continue }
         if z.body.at().distance(player) > z.body.radius + PLAYER_RADIUS + 0.2 { continue }
         s.zombies[i].attack_in = ATTACK_INTERVAL
-        // Once it is earned, a hit doesn't take the minigun away.
-        if s.minigun_drop is .None { s.totals.fury *= FURY_KEPT }
+        lose_rhythm(mut s)
         hurt_player(mut s, z.kind.spec().damage)
         return
     }
+}
+
+/// A blow takes half of the fury and one step of the streak.
+fn lose_rhythm(mut s: Sim) {
+    // Once it is earned, a hit doesn't take the minigun away.
+    if s.minigun_drop is .None { s.totals.fury *= FURY_KEPT }
+    let times = s.totals.multiplier()
+    s.totals.streak = if times < 3 { 0 } else { STREAK_STEPS[(times - 3).to_u64()] }
+}
+
+fn count_streak(mut s: Sim) {
+    s.totals.streak_left = (s.totals.streak_left - STEP).max(0.0)
+    if s.totals.streak_left == 0.0 { s.totals.streak = 0 }
 }
 
 fn hurt_player(mut s: Sim, amount: f64) {
@@ -647,7 +673,7 @@ fn move_acid(mut s: Sim) {
         s.puddles.push(Puddle { at: drop.to, time_left: ACID_SECONDS })
         s.events.push(.Splash(drop.to))
         if s.status != .Running || s.grace_left > 0.0 || drop.to.distance(player) > ACID_RADIUS { continue }
-        if s.minigun_drop is .None { s.totals.fury *= FURY_KEPT }
+        lose_rhythm(mut s)
         s.acid_in = ACID_EVERY
         hurt_player(mut s, ACID_SPLASH)
     }

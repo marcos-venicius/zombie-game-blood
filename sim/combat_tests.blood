@@ -84,5 +84,7 @@ test "only the first 200 kills of a phase count for the rank" {
         s.bombs.push(zombie.Bomb { at, time_left: 0.0 })
         s.step(aiming(0.0, 0.0))
     }
-    assert s.totals.kills == 250 && s.totals.score == 2500 && s.totals.ranked_kills == 200
+    assert s.totals.kills == 250 && s.totals.ranked_kills == 200
+    // 9 at x1, 15 at x2, 25 at x3 and 201 at x4.
+    assert s.totals.score == 10 * (9 + 15 * 2 + 25 * 3 + 201 * 4)
 }

@@ -85,11 +85,27 @@ small { display: block; color: var(--muted); font-size: 16px; font-weight: 500; 
 #fury.armed #fury-name, #fury.waiting-gun #fury-name { color: #ffb545; }
 #fury.waiting-gun { animation: throb 0.8s infinite; }
 
+/* Beside the points, only during a streak. */
+#streak { position: absolute; left: calc(100% + 10px); top: 10px; width: 128px; opacity: 0; transition: opacity 0.35s; text-shadow: 0 1px 3px #000, 0 0 2px #000; }
+#streak.on { opacity: 1; }
+#streak b { margin-right: 8px; font: 400 36px/1 var(--stencil); }
+#streak span { font-size: 17px; white-space: nowrap; }
+#streak .bar { height: 7px; margin-top: 4px; }
+#streak .bar i { background: currentColor; }
+#streak[data-times='1'] b { display: none; }
+#streak[data-times='2'] { color: #ffd27a; }
+#streak[data-times='3'] { color: #ffa23f; }
+#streak[data-times='4'] { color: #ff6a45; }
+#streak.up { animation: bump 0.3s ease-out; }
+#streak.hit { animation: jolt 0.3s; }
+#streak.ending .bar { animation: throb 0.4s infinite; }
+#pops .streak { color: #ffb545; font-size: 30px; }
+
 /* After the first moments of a phase: small, see-through and in the corners. What needs attention stays solid. */
 .compact .plate { scale: 0.78; opacity: 0.62; text-shadow: 0 1px 2px #000; }
 .compact .plate::before { opacity: 0; }
 .compact .plate small { display: none; }
-.compact #vitals.low, .compact #mission.active, .compact #medkit-slot.useful, .compact #fuel-slot.active, .compact #tally:has(.armed, .waiting-gun) { opacity: 1; }
+.compact #vitals.low, .compact #mission.active, .compact #medkit-slot.useful, .compact #fuel-slot.active, .compact #tally:has(.armed, .waiting-gun, #streak.on) { opacity: 1; }
 .compact #mission { left: calc(100% - 18px); translate: -100% 0; text-align: right; }
 .compact #mission:not(.active) .zone { visibility: hidden; }
 .compact #medkit-slot { left: 268px; }
