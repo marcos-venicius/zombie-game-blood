@@ -47,6 +47,8 @@ pub struct Bullet {
     dx: f64
     dz: f64
     damage: f64 = BULLET_DAMAGE
+    /// From the minigun.
+    heavy: bool = false
     travelled: f64 = 0.0
 }
 
@@ -59,6 +61,22 @@ pub struct Bomb {
 @derive(Copy)
 pub struct Wall {
     line: Line
+    time_left: f64
+}
+
+/// Acid in the air. `from` is the boss's mouth, and `to` where it will land.
+@derive(Copy)
+pub struct Spit {
+    from: Point
+    to: Point
+    /// Seconds the whole way takes.
+    flight: f64
+    time_left: f64
+}
+
+@derive(Copy)
+pub struct Puddle {
+    at: Point
     time_left: f64
 }
 
@@ -96,6 +114,10 @@ pub enum Event {
     MinigunBroke(Point)
     FuelTaken(Point)
     WallLit(Line)
+    /// The boss showed up, or got angry.
+    Roar(Point)
+    Spat(Point)
+    Splash(Point)
 }
 
 /// Match totals, carried from one phase to the next.
@@ -141,6 +163,14 @@ pub struct Sim {
     minigun_drop: Option<Item> = .None
     fuel_drop: Option<Item> = .None
     walls: Vec<Wall>
+    spits: Vec<Spit>
+    puddles: Vec<Puddle>
+    /// The boss's whole life, or 0 in the phases without one.
+    boss_hp: f64 = 0.0
+    spit_in: f64 = SPIT_EVERY
+    angry: bool = false
+    /// Seconds until the puddles can hurt again.
+    acid_in: f64 = 0.0
     events: Vec<Event>
     status: Status = .Running
     totals: Totals
@@ -175,6 +205,8 @@ pub fn Sim.new(phase: u32, seed: u32, totals: Totals) -> Sim {
         bombs: []
         medkits: []
         walls: []
+        spits: []
+        puddles: []
         events: []
         totals
         camera: start
@@ -184,6 +216,13 @@ pub fn Sim.new(phase: u32, seed: u32, totals: Totals) -> Sim {
     for _ in 0..(s.level.target_alive + 1) / 2 {
         let kind = s.pick_kind()
         let _ = s.spawn(kind)
+    }
+    if is_boss_phase(phase) {
+        // Where the X would be: as far as the map goes.
+        let at = s.map.goal
+        s.put(.Boss, at)
+        s.boss_hp = s.zombies[s.zombies.len() - 1].hp
+        s.events.push(.Roar(at))
     }
     s
 }
@@ -206,11 +245,13 @@ pub fn Sim.step(mut s: Sim, input: Input) {
     burn(mut s)
     if s.status == .Running {
         attack_player(mut s)
+        spit(mut s)
+        move_acid(mut s)
         keep_spawning(mut s)
         update_medkits(mut s)
         update_minigun(mut s)
         update_fuel(mut s)
-        update_zone(mut s)
+        if s.boss_hp > 0.0 { update_boss(mut s) } else { update_zone(mut s) }
     }
     age_corpses(mut s)
 }
@@ -242,6 +283,11 @@ fn hidden_spot(mut s: Sim) -> Option<Point> {
 pub fn Sim.spawn(mut s: Sim, kind: Kind) -> bool {
     if s.zombies.len() >= MAX_ALIVE { return false }
     let .Some(spot) = hidden_spot(mut s) else { return false }
+    s.put(kind, spot)
+    true
+}
+
+fn Sim.put(mut s: Sim, kind: Kind, spot: Point) {
     let spec = kind.spec()
     let speed = (spec.speed * s.level.speed_scale).min(spec.max_speed) * (0.88 + s.rng.next() * 0.24)
     s.zombies.push(Zombie {
@@ -253,7 +299,6 @@ pub fn Sim.spawn(mut s: Sim, kind: Kind) -> bool {
         speed
     })
     s.next_id += 1
-    true
 }
 
 fn move_player(mut s: Sim, input: Input) {
@@ -282,7 +327,7 @@ fn shoot(mut s: Sim, input: Input) {
     let at = s.player.body.at()
     let dx = angle.sin()
     let dz = angle.cos()
-    s.bullets.push(Bullet { at, dx, dz, damage })
+    s.bullets.push(Bullet { at, dx, dz, damage, heavy })
     s.events.push(.Shot(at, Point { x: dx, z: dz }, heavy))
     if !heavy { return }
     s.totals.minigun -= 1
@@ -310,7 +355,7 @@ fn light_wall(mut s: Sim, input: Input) {
     s.events.push(.WallLit(line))
 }
 
-/// Who touches a wall of fire burns until death, even after leaving it.
+/// Who touches a wall of fire burns until death, even after leaving it. The boss only loses part of its life.
 fn burn(mut s: Sim) {
     for i in 0..s.walls.len() { s.walls[i].time_left -= STEP }
     s.walls.retain { w => w.time_left > 0.0 }
@@ -319,18 +364,33 @@ fn burn(mut s: Sim) {
     while i > 0 {
         i -= 1
         let z = s.zombies[i]
+        if z.kind == .Boss {
+            burn_boss(mut s, i)
+            continue
+        }
         if z.burning > 0.0 {
             // Never down to 0 here, so its body knows it was burned.
             s.zombies[i].burning = (z.burning - STEP).max(0.000001)
             if z.burning <= STEP { damage(mut s, i, z.hp, 0.0, 0.0, 1.0) }
             continue
         }
-        for w in s.walls {
-            if w.line.distance(z.body.at()) > WALL_REACH + z.body.radius { continue }
-            s.zombies[i].burning = z.kind.spec().burn
-            break
-        }
+        if on_fire(s, z) { s.zombies[i].burning = z.kind.spec().burn }
     }
+}
+
+fn on_fire(s: Sim, z: Zombie) -> bool {
+    for w in s.walls { if w.line.distance(z.body.at()) <= WALL_REACH + z.body.radius { return true } }
+    false
+}
+
+fn burn_boss(mut s: Sim, i: u64) {
+    let z = s.zombies[i]
+    let left = if on_fire(s, z) { z.kind.spec().burn } else { (z.burning - STEP).max(0.0) }
+    s.zombies[i].burning = left
+    if left == 0.0 { return }
+    let loss = s.boss_hp * BOSS_BURN * STEP
+    // Taken straight from its life, or it would flash as if shot all the time.
+    if z.hp > loss { s.zombies[i].hp -= loss } else { damage(mut s, i, loss, 0.0, 0.0, 1.0) }
 }
 
 fn move_bullets(mut s: Sim) {
@@ -353,7 +413,8 @@ fn move_bullets(mut s: Sim) {
             s.events.push(.Impact(Point { x: b.at.x + b.dx * reach, z: b.at.z + b.dz * reach }, target is .Some(_)))
             if target is .Some(j) {
                 let push = s.zombies[j].kind.spec().knockback
-                damage(mut s, j, b.damage, b.dx * push, b.dz * push, 1.5)
+                let amount = if b.heavy && s.zombies[j].kind == .Boss { b.damage * BOSS_ARMOR } else { b.damage }
+                damage(mut s, j, amount, b.dx * push, b.dz * push, 1.5)
             }
         }
         b.at = Point { x: b.at.x + b.dx * distance, z: b.at.z + b.dz * distance }
@@ -499,18 +560,88 @@ fn attack_player(mut s: Sim) {
         if z.attack_in > 0.0 { continue }
         if z.body.at().distance(player) > z.body.radius + PLAYER_RADIUS + 0.2 { continue }
         s.zombies[i].attack_in = ATTACK_INTERVAL
-        s.grace_left = HIT_GRACE
-        s.totals.hp = (s.totals.hp - z.kind.spec().damage).max(0.0)
-        s.events.push(.Hurt)
         // Once it is earned, a hit doesn't take the minigun away.
         if s.minigun_drop is .None { s.totals.fury *= FURY_KEPT }
-        if s.totals.hp == 0.0 {
-            s.status = .Dead
-            s.player.body.vx = 0.0
-            s.player.body.vz = 0.0
-        }
+        hurt_player(mut s, z.kind.spec().damage)
         return
     }
+}
+
+fn hurt_player(mut s: Sim, amount: f64) {
+    s.grace_left = HIT_GRACE
+    s.totals.hp = (s.totals.hp - amount).max(0.0)
+    s.events.push(.Hurt)
+    if s.totals.hp > 0.0 { return }
+    s.status = .Dead
+    s.player.body.vx = 0.0
+    s.player.body.vz = 0.0
+}
+
+pub fn Sim.boss(s: Sim) -> Option<Zombie> {
+    for z in s.zombies { if z.kind == .Boss { return .Some(z) } }
+    .None
+}
+
+/// The boss spits where the player is going, and only at who it sees: an obstacle in between is good cover.
+fn spit(mut s: Sim) {
+    let .Some(boss) = s.boss() else { return }
+    if !s.angry && boss.hp < s.boss_hp * ANGRY_BELOW {
+        s.angry = true
+        s.spit_in = s.spit_in.min(0.6)
+        s.events.push(.Roar(boss.body.at()))
+    }
+    s.spit_in = (s.spit_in - STEP).max(0.0)
+    let from = boss.body.at()
+    let player = s.player.body
+    let distance = from.distance(player.at())
+    if s.spit_in > 0.0 || !boss.sees_player || distance < SPIT_NEAREST || distance > SPIT_FARTHEST { return }
+    s.spit_in = if s.angry { SPIT_EVERY_ANGRY } else { SPIT_EVERY }
+    let flight = (distance / ACID_SPEED).max(ACID_FLIGHT)
+    let ahead = s.map.inside(Point { x: player.x + player.vx * flight * ACID_LEAD, z: player.z + player.vz * flight * ACID_LEAD })
+    let to = if s.map.cells[s.map.cell_of(ahead).to_u64()] == 0 { ahead } else { player.at() }
+    s.spits.push(Spit { from, to, flight, time_left: flight })
+    s.events.push(.Spat(from))
+    if !s.angry { return }
+    // One to each side, across the way to the player.
+    let side_x = (to.z - from.z) / distance * SPIT_SPREAD
+    let side_z = (from.x - to.x) / distance * SPIT_SPREAD
+    for side in [-1.0f64, 1.0f64] {
+        let wide = s.map.inside(Point { x: to.x + side_x * side, z: to.z + side_z * side })
+        if s.map.cells[s.map.cell_of(wide).to_u64()] == 0 { s.spits.push(Spit { from, to: wide, flight: flight + 0.15, time_left: flight + 0.15 }) }
+    }
+}
+
+fn move_acid(mut s: Sim) {
+    let player = s.player.body.at()
+    let i = s.spits.len()
+    while i > 0 {
+        i -= 1
+        s.spits[i].time_left -= STEP
+        let drop = s.spits[i]
+        if drop.time_left > 0.0 { continue }
+        let _ = try s.spits.swap_remove(i)
+        s.puddles.push(Puddle { at: drop.to, time_left: ACID_SECONDS })
+        s.events.push(.Splash(drop.to))
+        if s.status != .Running || s.grace_left > 0.0 || drop.to.distance(player) > ACID_RADIUS { continue }
+        if s.minigun_drop is .None { s.totals.fury *= FURY_KEPT }
+        s.acid_in = ACID_EVERY
+        hurt_player(mut s, ACID_SPLASH)
+    }
+    for j in 0..s.puddles.len() { s.puddles[j].time_left -= STEP }
+    s.puddles.retain { p => p.time_left > 0.0 }
+    s.acid_in = (s.acid_in - STEP).max(0.0)
+    if s.status != .Running || s.acid_in > 0.0 { return }
+    for p in s.puddles {
+        if p.at.distance(player) > ACID_RADIUS { continue }
+        s.acid_in = ACID_EVERY
+        hurt_player(mut s, ACID_DAMAGE)
+        return
+    }
+}
+
+/// The phase ends with the boss.
+fn update_boss(mut s: Sim) {
+    if s.status == .Running && s.boss() is .None { clear_phase(mut s) }
 }
 
 fn keep_spawning(mut s: Sim) {
@@ -544,17 +675,16 @@ fn use_medkit(mut s: Sim, input: Input) {
 /// A free cell around the player, with free cells on every side.
 fn item_spot(mut s: Sim, nearest: f64, farthest: f64) -> Option<Point> {
     let player = s.player.body.at()
-    let half = s.map.half()
     for _ in 0..30u64 {
         let angle = s.rng.next() * std.f64.PI * 2.0
         let distance = nearest + s.rng.next() * (farthest - nearest)
-        let col = (player.x + angle.sin() * distance + half).floor().to_i64()
-        let row = (player.z + angle.cos() * distance + half).floor().to_i64()
+        let col = (player.x + angle.sin() * distance + s.map.half_x()).floor().to_i64()
+        let row = (player.z + angle.cos() * distance + s.map.half_z()).floor().to_i64()
         let free = true
         for r in 0..3i64 {
             for c in 0..3i64 { if s.map.is_blocked(row + r - 1, col + c - 1) { free = false } }
         }
-        if free { return .Some(s.map.center(row * s.map.size + col)) }
+        if free { return .Some(s.map.center(row * s.map.cols + col)) }
     }
     .None
 }
@@ -628,14 +758,21 @@ fn update_fuel(mut s: Sim) {
 }
 
 fn update_zone(mut s: Sim) {
+    if s.status != .Running { return }
     s.in_zone = s.player.body.at().distance(s.map.goal) <= ZONE_RADIUS
     let change = if s.in_zone { STEP } else { -STEP * ZONE_DECAY }
     s.held = (s.held + change).max(0.0)
     if s.held < s.hold_seconds { return }
     s.held = s.hold_seconds
+    clear_phase(mut s)
+}
+
+fn clear_phase(mut s: Sim) {
     s.status = .Cleared
+    s.spits.clear()
+    s.puddles.clear()
     s.totals.hp = (s.totals.hp + HEAL_PER_PHASE).min(PLAYER_HP)
-    // The rest of the horde drops with the zone, without giving points.
+    // The rest of the horde drops too, without giving points.
     while s.zombies.len() > 0 { kill(mut s, s.zombies.len() - 1, 2.0) }
 }
 

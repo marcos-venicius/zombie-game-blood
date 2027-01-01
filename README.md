@@ -18,6 +18,7 @@ Para computador, com teclado e mouse.
 
 Você é o último soldado de uma avenida abandonada. Em cada fase há um **X** no mapa: chegue até ele e segure a posição
 enquanto a horda vem de todos os lados. Conquistou a zona, a próxima fase começa, maior e mais difícil.
+A cada cinco fases não há X: há um **chefão**, e só se passa matando ele.
 
 <table>
   <tr>
@@ -49,6 +50,12 @@ enquanto a horda vem de todos os lados. Conquistou a zona, a próxima fase come�
 - **Fúria:** cada zumbi morto enche a barra, e cada golpe levado tira metade dela. Com a barra cheia, uma **metralhadora**
   cai perto de você e espera 20 segundos. Ela atira mais rápido e mais forte, mas pesa, e quebra depois de 300 tiros.
   A cada uma que você pega na partida, a próxima pede mais 15 mortes.
+- **Chefão:** a última fase de cada nível (5, 10, 15...) não tem zona para segurar. O chefão bate como os outros zumbis,
+  só que mais forte, e cospe ácido: um círculo no chão mostra onde vai cair, e a poça continua queimando por 6 segundos.
+  Contêineres e carros entre vocês bloqueiam o cuspe. Com menos da metade da vida ele cospe mais vezes, três de cada vez.
+  A parede de fogo e a metralhadora machucam, mas não resolvem a luta sozinhas.
+- **Mapas:** cada fase sorteia o tamanho, a proporção e a disposição: obstáculos espalhados, engarrafamento, pátio de
+  contêineres, barricadas de lado a lado ou uma praça aberta. O lugar de onde você sai e o do X também mudam.
 - **Ranking:** fases concluídas e zumbis mortos dão PR. A partir da Prata, cada partida também custa PR, então dá para cair.
 - **Progresso salvo:** ranking, recorde e a partida em andamento ficam guardados no navegador.
 
@@ -81,14 +88,14 @@ Para mudar a versão do Blood, troque `BLOOD_VERSION` e `BLOOD_SHA256` nesse arq
 - `sim/config.blood`: todos os números de balanceamento.
 - `sim/rank.blood`: ranks, custos e ganhos de PR.
 - `sim/sim.blood`: regras da partida. `crowd.blood` é a colisão da horda, `corpse.blood` a queda dos corpos,
-  `medkit_tests.blood`, `minigun_tests.blood`, `fire_tests.blood` e os outros `*_tests.blood` são os testes, `map.blood` a geração dos mapas e `flow.blood` o caminho até o jogador.
+  `medkit_tests.blood`, `minigun_tests.blood`, `fire_tests.blood`, `boss_tests.blood` e os outros `*_tests.blood` são os testes, `map.blood` a geração dos mapas e `flow.blood` o caminho até o jogador.
 - `sim/exports.blood` e `src/sim.ts`: a ponte. As colunas de um lado precisam bater com as do outro.
 - `src/assets/`: modelos 3D (GLB) e texturas. Para trocar um modelo, substitua o arquivo mantendo o nome.
   O soldado e os zumbis precisam trazer uma animação de andar. O jogo ajusta o tamanho sozinho.
-- `src/render/models.ts`: carrega e prepara os modelos. `horde.ts` anima a horda na placa de vídeo, e `flames.ts`, o fogo.
+- `src/render/models.ts`: carrega e prepara os modelos. `horde.ts` anima a horda na placa de vídeo, `flames.ts` desenha o fogo e `acid.ts`, o ácido do chefão.
 - `src/render/street.ts`: a avenida, com chão, prédios, carros, contêineres, barreiras e mato.
 - `src/sound.ts`: os sons e a música, com o volume de cada um. Os arquivos ficam em `src/assets/sounds/`:
-  `menu.mp3` e `match.mp3` são as músicas.
+  `menu.mp3`, `match.mp3` e `boss.mp3` são as músicas.
 - `src/ui.ts` e `src/style.css`: HUD, menus, a contagem de PR do fim da partida e a animação de subir de nível.
   Os emblemas dos ranks, a arte do menu e a chapa de metal ficam em `src/assets/ui/`, e os cursores do mouse em
   `src/assets/cursors/`. Um cursor maior que 32 px some perto das bordas da janela no Chrome.

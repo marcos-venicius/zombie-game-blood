@@ -183,23 +183,24 @@ export class StreetBuilder {
     this.bulb.color.setHex(night ? 0xffd08a : 0x8a8578);
   }
 
-  build({ size, goal, start }: State, blocks: Block[]): Street {
+  build({ width, depth, goal, start }: State, blocks: Block[]): Street {
     const group = new THREE.Group();
     const lamps: THREE.Vector3[] = [];
-    const half = size / 2;
-    const random = randomFrom(Math.round((goal.x + start.x + size) * 1000) + 40000);
+    const side = width / 2;
+    const end = depth / 2;
+    const random = randomFrom(Math.round((goal.x + start.x + width) * 1000) + 90000);
 
-    this.ground(group, size);
+    this.ground(group, width, depth);
 
     const props = Object.fromEntries(PROPS.map((k) => [k, new Batch(this.assets.props[k].geometry, this.materials[k])])) as Record<PropKind, Batch>;
     const barriers = new Batch(this.barrier, this.concrete);
     for (const block of blocks) this.obstacle(block, props, barriers, random);
     // Barriers close the near end, where a building would hide the player.
-    for (let x = -half + 1.5; x < half; x += 3) barriers.add(x, 0, half + 0.5, 0.9, 1.2, 2.9, Math.PI / 2);
+    for (let x = -side + 1.5; x < side; x += 3) barriers.add(x, 0, end + 0.5, 0.9, 1.2, 2.9, Math.PI / 2);
     for (const batch of Object.values(props)) batch.addTo(group, true);
     barriers.addTo(group, true);
 
-    this.buildings(group, size);
+    this.buildings(group, width, depth);
 
     const grass = new Batch(this.grass, this.grassMaterial);
     const tuft = (x: number, z: number) => {
@@ -214,21 +215,21 @@ export class StreetBuilder {
         else tuft(b.x + (side * b.width) / 2, b.z + along * b.depth);
       }
     }
-    for (let i = 0; i < size * 2; i++) {
+    for (let i = 0; i < width + depth; i++) {
       // Most of it follows the curbs.
-      const curb = (half - SIDEWALK + (random() - 0.5) * 0.7) * (random() < 0.5 ? -1 : 1);
-      tuft(random() < 0.6 ? curb : (random() - 0.5) * size, (random() - 0.5) * size);
+      const curb = (side - SIDEWALK + (random() - 0.5) * 0.7) * (random() < 0.5 ? -1 : 1);
+      tuft(random() < 0.6 ? curb : (random() - 0.5) * width, (random() - 0.5) * depth);
     }
     grass.addTo(group, false);
 
     const posts = new Batch(this.lamp, this.metal);
     const bulbs = new Batch(this.bulbShape, this.bulb);
-    for (const side of [-1, 1]) {
-      for (let z = -half + 8; z < half - 4; z += 16) {
-        const yaw = (-side * Math.PI) / 2;
-        posts.add(side * (half - 0.15), 0, z, 1, 1, 1, yaw);
-        bulbs.add(side * (half - 2.45), 6, z, 1, 1, 1, yaw);
-        lamps.push(new THREE.Vector3(side * (half - 2.6), 5.6, z));
+    for (const way of [-1, 1]) {
+      for (let z = -end + 8; z < end - 4; z += 16) {
+        const yaw = (-way * Math.PI) / 2;
+        posts.add(way * (side - 0.15), 0, z, 1, 1, 1, yaw);
+        bulbs.add(way * (side - 2.45), 6, z, 1, 1, 1, yaw);
+        lamps.push(new THREE.Vector3(way * (side - 2.6), 5.6, z));
       }
     }
     posts.addTo(group, true);
@@ -244,55 +245,55 @@ export class StreetBuilder {
     });
   }
 
-  private ground(group: THREE.Group, size: number): void {
-    const half = size / 2;
+  private ground(group: THREE.Group, width: number, depth: number): void {
+    const side = width / 2;
+    const end = depth / 2;
     const add = (geometry: THREE.BufferGeometry, material: THREE.Material, order = 0) => {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.receiveShadow = true;
       mesh.renderOrder = order;
       group.add(mesh);
     };
-    add(flat(0, 0, size + 60, size + 60, 0, 11), this.asphalt);
-    const walk = half - SIDEWALK / 2;
-    add(mergeGeometries([-walk, walk].map((x) => flat(x, 0, SIDEWALK, size, 0.015, 8))), this.sidewalk);
-    const curb = half - SIDEWALK;
-    add(mergeGeometries([-curb, curb].map((x) => flat(x, 0, 0.3, size, 0.025, 8))), this.concrete);
+    add(flat(0, 0, width + 60, depth + 60, 0, 11), this.asphalt);
+    const walk = side - SIDEWALK / 2;
+    add(mergeGeometries([-walk, walk].map((x) => flat(x, 0, SIDEWALK, depth, 0.015, 8))), this.sidewalk);
+    const curb = side - SIDEWALK;
+    add(mergeGeometries([-curb, curb].map((x) => flat(x, 0, 0.3, depth, 0.025, 8))), this.concrete);
 
     const lines: THREE.BufferGeometry[] = [];
     const line = (x: number, z: number, w: number, d: number) => lines.push(flat(x, z, w, d, 0.02, 5));
-    const crossings = [-size / 4, size / 4];
+    const crossings = [-depth / 4, depth / 4];
     const nearCrossing = (z: number) => crossings.some((c) => Math.abs(z - c) < 4.5);
     for (let x = LANE; x < curb - 1; x += LANE) {
-      for (let z = -half + 1.5; z < half; z += 5) if (!nearCrossing(z)) for (const side of [-1, 1]) line(side * x, z, 0.16, 2.2);
+      for (let z = -end + 1.5; z < end; z += 5) if (!nearCrossing(z)) for (const way of [-1, 1]) line(way * x, z, 0.16, 2.2);
     }
     for (const c of crossings) for (let x = -curb + 1; x < curb - 0.5; x += 1.3) line(x, c, 0.65, 4);
     add(mergeGeometries(lines), this.white, 1);
 
     const middle: THREE.BufferGeometry[] = [];
-    let from = -half;
-    for (const to of [...crossings, half]) {
-      const end = to === half ? half : to - 3;
-      for (const x of [-0.16, 0.16]) middle.push(flat(x, (from + end) / 2, 0.14, end - from, 0.02, 5));
+    let from = -end;
+    for (const to of [...crossings, end]) {
+      const stop = to === end ? end : to - 3;
+      for (const x of [-0.16, 0.16]) middle.push(flat(x, (from + stop) / 2, 0.14, stop - from, 0.02, 5));
       from = to + 3;
     }
     add(mergeGeometries(middle), this.yellow, 1);
   }
 
-  private buildings(group: THREE.Group, size: number): void {
-    const repeat = Math.max(1, Math.round((size + 2) / FACADE.width));
+  private buildings(group: THREE.Group, width: number, depth: number): void {
     const walls: THREE.BufferGeometry[] = [];
     const roofs: THREE.BufferGeometry[] = [];
-    const { height, depth } = FACADE;
-    const length = size + depth * 2;
+    const { height, depth: thick } = FACADE;
     // Left, right and far end, all facing the avenue.
-    for (const yaw of [Math.PI / 2, -Math.PI / 2, 0]) {
-      const place = (g: THREE.BufferGeometry) => g.applyMatrix4(matrix.makeRotationY(yaw).multiply(new THREE.Matrix4().makeTranslation(0, 0, -size / 2)));
+    for (const [yaw, size, away] of [[Math.PI / 2, depth, width / 2], [-Math.PI / 2, depth, width / 2], [0, width, depth / 2]]) {
+      const repeat = Math.max(1, Math.round((size + 2) / FACADE.width));
+      const place = (g: THREE.BufferGeometry) => g.applyMatrix4(matrix.makeRotationY(yaw).multiply(new THREE.Matrix4().makeTranslation(0, 0, -away)));
       const wall = new THREE.PlaneGeometry(size, height).translate(0, height / 2, 0);
       const uv = wall.attributes.uv;
       for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * repeat);
       walls.push(place(wall));
       // Slightly behind the wall, only to close the volume and cast its shadow.
-      roofs.push(place(new THREE.BoxGeometry(length, height - 0.1, depth).translate(0, height / 2, -depth / 2 - 0.02)));
+      roofs.push(place(new THREE.BoxGeometry(size + thick * 2, height - 0.1, thick).translate(0, height / 2, -thick / 2 - 0.02)));
     }
     const wall = new THREE.Mesh(mergeGeometries(walls), this.facade);
     const roof = new THREE.Mesh(mergeGeometries(roofs), this.roof);
@@ -300,7 +301,7 @@ export class StreetBuilder {
     group.add(wall, roof);
   }
 
-  /** Picks what stands on an obstacle's footprint by its size. See random_plot in sim/map.blood. */
+  /** Picks what stands on an obstacle's footprint by its size. See sim/map.blood. */
   private obstacle(b: Block, props: Record<PropKind, Batch>, barriers: Batch, random: () => number): void {
     const turned = b.width > b.depth;
     const length = Math.max(b.width, b.depth);

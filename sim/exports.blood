@@ -77,14 +77,22 @@ pub fn game_state(game: u64, mut out: [f64]) -> u32 {
             .Cleared => 1.0
             .Dead => 2.0
         }
-        let row: [f64; 31] = [
+        let boss_left: f64 = 0.0
+        let boss_at = s.map.goal
+        if s.boss() is .Some(boss) {
+            boss_left = boss.hp
+            boss_at = boss.body.at()
+        }
+        let row: [f64; 37] = [
             s.phase.to_f64(), status, s.held, s.hold_seconds, if s.in_zone { 1.0 } else { 0.0 }, s.totals.bomb_cooldown,
             s.totals.hp, s.totals.score.to_f64(), s.totals.kills.to_f64(), s.totals.ranked_kills.to_f64(), s.phases_cleared().to_f64(),
             s.player.body.x, s.player.body.z, s.player.before.x, s.player.before.z, s.player.yaw,
-            s.map.size.to_f64(), s.map.goal.x, s.map.goal.z, s.map.start.x, s.map.start.z,
+            s.map.cols.to_f64(), s.map.goal.x, s.map.goal.z, s.map.start.x, s.map.start.z,
             s.phase_kills.to_f64(), s.totals.medkits.to_f64(), s.totals.medkit_in, s.healing,
             s.totals.fury, s.totals.fury_needed().to_f64(), s.totals.miniguns_taken.to_f64(), s.totals.minigun.to_f64(),
             s.totals.fuel.to_f64(), s.totals.fuel_in,
+            s.map.rows.to_f64(),
+            if s.boss_hp > 0.0 { 1.0 } else { 0.0 }, boss_left, s.boss_hp, boss_at.x, boss_at.z,
         ]
         for i in 0..row.len() { out[i] = row[i] }
         1
@@ -239,6 +247,39 @@ pub fn game_walls(game: u64, mut out: [f32]) -> u32 {
     })
 }
 
+@export("game_spits")
+pub fn game_spits(game: u64, mut out: [f32]) -> u32 {
+    with_sim(game, { mut s =>
+        let at: u64 = 0
+        for p in s.spits {
+            if at + 6 > out.len() { break }
+            out[at] = p.from.x.to_f32()
+            out[at + 1] = p.from.z.to_f32()
+            out[at + 2] = p.to.x.to_f32()
+            out[at + 3] = p.to.z.to_f32()
+            out[at + 4] = p.time_left.to_f32()
+            out[at + 5] = p.flight.to_f32()
+            at += 6
+        }
+        (at / 6).to_u32()
+    })
+}
+
+@export("game_puddles")
+pub fn game_puddles(game: u64, mut out: [f32]) -> u32 {
+    with_sim(game, { mut s =>
+        let at: u64 = 0
+        for p in s.puddles {
+            if at + 3 > out.len() { break }
+            out[at] = p.at.x.to_f32()
+            out[at + 1] = p.at.z.to_f32()
+            out[at + 2] = p.time_left.to_f32()
+            at += 3
+        }
+        (at / 3).to_u32()
+    })
+}
+
 /// Rows of kind, x, z and two extra numbers. Reading the events empties the list.
 @export("game_events")
 pub fn game_events(game: u64, mut out: [f32]) -> u32 {
@@ -260,6 +301,9 @@ pub fn game_events(game: u64, mut out: [f32]) -> u32 {
                 .MinigunBroke(p) => (11.0f32, p, 0.0f64, 0.0f64)
                 .FuelTaken(p) => (12.0f32, p, 0.0f64, 0.0f64)
                 .WallLit(l) => (13.0f32, l.from, l.to.x, l.to.z)
+                .Roar(p) => (14.0f32, p, 0.0f64, 0.0f64)
+                .Spat(p) => (15.0f32, p, 0.0f64, 0.0f64)
+                .Splash(p) => (16.0f32, p, 0.0f64, 0.0f64)
             }
             out[at] = kind
             out[at + 1] = p.x.to_f32()
@@ -279,12 +323,14 @@ pub fn game_config(mut out: [f64]) -> u32 {
     let common = Kind.Common.spec()
     let runner = Kind.Runner.spec()
     let tank = Kind.Tank.spec()
-    let row: [f64; 27] = [
+    let boss = Kind.Boss.spec()
+    let row: [f64; 31] = [
         STEP, PLAYER_RADIUS, PLAYER_HEIGHT, PLAYER_HP, GUN_HEIGHT, BOMB_COOLDOWN, BOMB_FALL, BOMB_RADIUS, ZONE_RADIUS,
         MAX_ALIVE.to_f64(), MAX_CORPSES.to_f64(), CORPSE_SECONDS, EVAPORATE_SECONDS,
         common.radius, common.height, runner.radius, runner.height, tank.radius, tank.height,
         MEDKITS_CARRIED.to_f64(), MEDKIT_HEAL, MEDKIT_USE, MINIGUN_SHOTS.to_f64(),
         FUEL_CARRIED.to_f64(), WALL_SHORTEST, WALL_LONGEST, WALL_SECONDS,
+        boss.radius, boss.height, ACID_RADIUS, ACID_SECONDS,
     ]
     for i in 0..row.len() { out[i] = row[i] }
     1
@@ -331,6 +377,8 @@ pub fn root(flag: u32) -> u32 {
         let _ = game_minigun(game, mut rows)
         let _ = game_fuel(game, mut rows)
         let _ = game_walls(game, mut rows)
+        let _ = game_spits(game, mut rows)
+        let _ = game_puddles(game, mut rows)
         let _ = game_events(game, mut rows)
         let _ = game_config(mut numbers)
         let _ = rank_info(0, mut numbers)

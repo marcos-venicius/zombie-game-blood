@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { KINDS, type Block, type Config, type Item, type Line, type Sim, type SimEvent, type State, type ZombieKind } from '../sim';
 import { isNight } from '../phase';
+import { ACID, Acid } from './acid';
 import { Flames } from './flames';
 import { HordeMesh } from './horde';
 import { createBombModel, createFuelModel, createMedkitModel, createMinigunItem, createMinigunModel, type Assets, type ItemModel } from './models';
@@ -42,7 +43,7 @@ const LIGHTS = {
 };
 
 /** Meters each kind covers in one walk cycle; a bit longer than the real stride, so quick zombies don't flutter. */
-const STRIDE: Record<ZombieKind, number> = { common: 5.2, runner: 3.4, tank: 7.5 };
+const STRIDE: Record<ZombieKind, number> = { common: 5.2, runner: 3.4, tank: 7.5, boss: 9.5 };
 const SOLDIER_STRIDE = 3.6;
 const LAMP_LIGHTS = 2;
 /** Zombies farther than this from what the camera sees are skipped. Leaves room for their shadows. */
@@ -93,7 +94,7 @@ export class View {
   private readonly camera = new THREE.PerspectiveCamera(50, 1, 1, 160);
   private readonly sun = new THREE.DirectionalLight();
   private readonly sky = new THREE.HemisphereLight();
-  /** Only lit at night: the soldier's flashlight, the flare on the X and the nearest street lamps. */
+  /** Only lit at night: the soldier's flashlight, the flare on the X or over the boss, and the nearest street lamps. */
   private readonly torch = new THREE.SpotLight(0xfff0d0, 110, 26, 0.5, 0.6, 1.6);
   private readonly flare = new THREE.PointLight(0xff3b22, 90, 16);
   private readonly lampLights = Array.from({ length: LAMP_LIGHTS }, () => new THREE.PointLight(0xffb45e, 130, 19));
@@ -126,6 +127,7 @@ export class View {
   private readonly blasts: Blast[] = [];
   private readonly puff = puffTexture();
   private readonly particles = new Particles();
+  private readonly acid: Acid;
   private readonly flash = new THREE.PointLight(0xffc766, 0, 9);
   private readonly zoneFill: THREE.Mesh;
   private readonly zone = new THREE.Group();
@@ -153,6 +155,7 @@ export class View {
 
   constructor(canvas: HTMLCanvasElement, private readonly config: Config, private readonly assets: Assets) {
     this.street = new StreetBuilder(assets);
+    this.acid = new Acid(config.acid, this.particles);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -162,7 +165,7 @@ export class View {
     Object.assign(this.sun.shadow.camera, { left: -34, right: 34, top: 30, bottom: -30, near: 1, far: 90 });
     this.sun.shadow.bias = -0.001;
     this.sun.shadow.normalBias = 0.04;
-    this.scene.add(this.sky, this.sun, this.sun.target, this.torch, this.torch.target, this.flare, ...this.lampLights, assets.soldier.root, this.particles.mesh, this.flash, this.blaze, this.flames.mesh, this.sketchMesh, this.arena);
+    this.scene.add(this.sky, this.sun, this.sun.target, this.torch, this.torch.target, this.flare, ...this.lampLights, assets.soldier.root, this.particles.mesh, this.flash, this.blaze, this.flames.mesh, this.acid.group, this.sketchMesh, this.arena);
 
     const capacity = config.maxAlive + config.maxCorpses;
     for (const kind of KINDS) {
@@ -240,7 +243,7 @@ export class View {
   load(state: State, blocks: Block[]): void {
     this.scene.remove(this.arena);
     this.street.dispose(this.arena);
-    const { goal, player, phase } = state;
+    const { goal, player, phase, boss } = state;
 
     this.night = isNight(phase);
     const light = this.night ? LIGHTS.night : LIGHTS.day;
@@ -260,7 +263,9 @@ export class View {
     this.lamps = street.lamps;
     this.scene.add(this.arena);
     this.flare.position.set(goal.x, 1.6, goal.z);
+    this.flare.color.setHex(boss ? ACID : 0xff3b22);
     this.zone.position.set(goal.x, 0, goal.z);
+    this.zone.visible = !boss;
     this.focus.set(player.x, 0, player.z);
     this.closeUp = this.shake = this.fall = 0;
     this.blocks = blocks;
@@ -309,6 +314,7 @@ export class View {
     this.drawWalls(sim);
     this.drawSketch();
     this.drawBlasts(fireDt);
+    this.acid.draw(sim.spits(), sim.puddles(), this.time, sceneDt);
     this.particles.update(sceneDt);
     this.flash.intensity *= Math.exp(-fireDt * (this.flash.intensity > 60 ? 9 : 30));
 
@@ -322,12 +328,15 @@ export class View {
     this.shakeCamera();
     this.camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(matrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
-    this.drawHorde(sim, alpha, sceneDt);
+    this.drawHorde(sim, state, alpha, sceneDt);
     this.flames.end();
     this.sun.position.set(this.focus.x - 14, 34, this.focus.z - 12);
     this.sun.target.position.copy(this.focus);
 
-    if (this.night) this.moveLights(player.yaw, px, pz);
+    if (this.night) {
+      if (state.boss) this.flare.position.set(state.boss.x, 4.6, state.boss.z);
+      this.moveLights(player.yaw, px, pz);
+    }
 
     this.renderer.render(this.scene, this.camera);
   }
@@ -461,6 +470,12 @@ export class View {
           this.particles.burst(e.flesh ? 3 : 4, e.x, this.config.gunHeight, e.z, e.flesh ? PALETTE.blood : PALETTE.sparks, { speed: 4, up: 3, size: e.flesh ? 0.11 : 0.07, life: 0.35, gravity: 14 });
           break;
         case 'kill':
+          if (e.kind === 'boss') {
+            this.particles.burst(60, e.x, 2, e.z, ACID, { speed: 9, up: 9, size: 0.2, life: 1.2, gravity: 16 });
+            this.particles.burst(40, e.x, 2, e.z, PALETTE.blood, { speed: 7, up: 7, size: 0.2, life: 1, gravity: 16 });
+            this.shake = Math.max(this.shake, 2);
+            break;
+          }
           this.particles.burst(e.kind === 'tank' ? 18 : 6, e.x, 1, e.z, e.burned ? PALETTE.fire : PALETTE.blood, { speed: 5, up: 4, size: 0.13, life: 0.5, gravity: 16 });
           break;
         case 'explosion':
@@ -483,6 +498,15 @@ export class View {
           for (let i = 0; i < 24; i++)
             this.particles.burst(1, lerp(e.x, e.to.x, i / 23), 0.4, lerp(e.z, e.to.z, i / 23), PALETTE.sparks, { speed: 3, up: 9, size: 0.1, life: 0.9, gravity: 11 });
           break;
+        case 'roar':
+          this.shake = Math.max(this.shake, 1.1);
+          break;
+        case 'spat':
+          this.particles.burst(12, e.x, 3, e.z, ACID, { speed: 4, up: 2, size: 0.12, life: 0.5, gravity: 12 });
+          break;
+        case 'splash':
+          this.particles.burst(26, e.x, 0.2, e.z, ACID, { speed: 5.5, up: 6, size: 0.14, life: 0.7, gravity: 16 });
+          break;
         case 'armed':
           this.particles.burst(24, e.x, 1.1, e.z, 0xffb545, { speed: 4.5, up: 5, size: 0.12, life: 0.7, gravity: 8 });
           break;
@@ -503,7 +527,7 @@ export class View {
     return this.frustum.intersectsSphere(this.bubble);
   }
 
-  private drawHorde(sim: Sim, alpha: number, dt: number): void {
+  private drawHorde(sim: Sim, state: State, alpha: number, dt: number): void {
     for (const kind of KINDS) this.hordes[kind].begin();
     scale.setScalar(1);
     for (const z of sim.zombies()) {
@@ -511,6 +535,11 @@ export class View {
       if (!this.inView(position)) continue;
       rotation.setFromEuler(euler.set(0, z.yaw, 0));
       const skin = tint(z.id, z.sinceHit < 0.07 ? 3 : 1);
+      if (z.kind === 'boss') {
+        // Shot all the time, a strong flash would hide it. Redder once it is angry.
+        const angry = !!state.boss && state.boss.hp < state.boss.maxHp / 2;
+        skin.setRGB(angry ? 1.2 : 0.92, angry ? 0.85 : 1.15, angry ? 0.7 : 0.88).multiplyScalar(z.sinceHit < 0.05 ? 1.35 : 1);
+      }
       if (z.burning > 0) {
         skin.setRGB(1.5, 0.62, 0.3).multiplyScalar(0.75 + 0.25 * Math.sin(this.time * 30 + z.id));
         this.flames.body(position.x, position.y, position.z, position.y * 2, z.id, 1);

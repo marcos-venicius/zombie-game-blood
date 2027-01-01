@@ -26,8 +26,9 @@ test "no match result breaks the rank" (seed: u64, mut t: std.Tape) {
 test "phases get harder up to the limits" {
     assert zombie.zone_seconds(1) == 10.0 && zombie.zone_seconds(2) == 11.0 && zombie.zone_seconds(99) == 30.0
     assert zombie.difficulty(2).runner_share == 0.0 && zombie.difficulty(3).runner_share > 0.0
-    assert zombie.difficulty(4).tank_share == 0.0 && zombie.difficulty(5).tank_share > 0.0
-    assert zombie.difficulty(1).target_alive == 45 && zombie.difficulty(50).target_alive == 300
+    assert zombie.difficulty(4).tank_share == 0.0 && zombie.difficulty(6).tank_share > 0.0
+    assert zombie.difficulty(5).target_alive == 8 && zombie.difficulty(10).target_alive == 10 && zombie.difficulty(100).target_alive == 20
+    assert zombie.difficulty(1).target_alive == 45 && zombie.difficulty(51).target_alive == 300
 }
 
 test "every free cell of every map connects to the X" {
@@ -35,7 +36,7 @@ test "every free cell of every map connects to the X" {
         let map = zombie.generate_map(1 + seed % 12, seed * 7919)
         let field = zombie.FlowField.new(map)
         field.update(map, map.cell_of(map.goal))
-        assert map.blocks.len() > 20
+        assert map.blocks.len() > (if zombie.is_boss_phase(1 + seed % 12) { 3u64 } else { 20u64 })
         assert field.distance[map.cell_of(map.start).to_u64()] > 0
         let cut_off: u64 = 0
         for i in 0..map.cells.len() {
@@ -43,4 +44,21 @@ test "every free cell of every map connects to the X" {
         }
         assert cut_off == 0
     }
+}
+
+test "maps come in many sizes, shapes and layouts, and a seed always gives the same one" {
+    let wide: u64 = 0
+    let deep: u64 = 0
+    let layouts: Vec<zombie.Layout> = []
+    for seed in 0..60u32 {
+        let map = zombie.generate_map(3, seed * 7919 + 1)
+        let again = zombie.generate_map(3, seed * 7919 + 1)
+        assert map.cells == again.cells && map.start.distance(again.start) == 0.0 && map.goal.distance(again.goal) == 0.0
+        if map.cols > map.rows { wide += 1 }
+        if map.rows > map.cols + 20 { deep += 1 }
+        if !layouts.contains(map.layout) { layouts.push(map.layout) }
+        // Room for the horde to appear off the screen.
+        assert map.cols >= 50 && map.rows >= 60 && map.cols <= 130 && map.rows <= 130
+    }
+    assert layouts.len() == 5 && wide > 5 && deep > 5
 }

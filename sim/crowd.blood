@@ -14,7 +14,7 @@ pub struct Walker {
 pub fn Walker.at(w: Walker) -> Point { Point { x: w.x, z: w.z } }
 
 /// Side of the squares used to find neighbours. Wider than any two bodies that can touch.
-const BUCKET: f64 = 2.0
+const BUCKET: f64 = 2.5
 const ROUNDS: u64 = 3
 const NOBODY: u32 = 0xffff_ffff
 
@@ -24,13 +24,14 @@ pub struct Crowd {
     /// First walker in each square, and the next one in the same square.
     first: Vec<u32>
     next: Vec<u32>
-    /// Squares per side.
-    side: i64
+    cols: i64
+    rows: i64
 }
 
 pub fn Crowd.new(map: GameMap) -> Crowd {
-    let side = (map.size.to_f64() / BUCKET).ceil().to_i64()
-    Crowd { walkers: [], first: Vec.filled((side * side).to_u64(), NOBODY), next: [], side }
+    let cols = (map.cols.to_f64() / BUCKET).ceil().to_i64()
+    let rows = (map.rows.to_f64() / BUCKET).ceil().to_i64()
+    Crowd { walkers: [], first: Vec.filled((cols * rows).to_u64(), NOBODY), next: [], cols, rows }
 }
 
 pub fn Crowd.step(mut c: Crowd, map: GameMap, dt: f64) {
@@ -39,22 +40,22 @@ pub fn Crowd.step(mut c: Crowd, map: GameMap, dt: f64) {
         w.z += w.vz * dt
     }
     for _ in 0..ROUNDS {
-        separate(mut c, map.half())
+        separate(mut c, map.half_x(), map.half_z())
         for w in mut c.walkers { leave_obstacles(map, mut w) }
     }
 }
 
-fn separate(mut c: Crowd, half: f64) {
+fn separate(mut c: Crowd, half_x: f64, half_z: f64) {
     for f in mut c.first { f = NOBODY }
     c.next.clear()
     for i in 0..c.walkers.len() {
         let a = c.walkers[i]
-        let col = std.num.clamp(((a.x + half) / BUCKET).to_i64(), 0, c.side - 1)
-        let row = std.num.clamp(((a.z + half) / BUCKET).to_i64(), 0, c.side - 1)
+        let col = std.num.clamp(((a.x + half_x) / BUCKET).to_i64(), 0, c.cols - 1)
+        let row = std.num.clamp(((a.z + half_z) / BUCKET).to_i64(), 0, c.rows - 1)
         // Only against those already placed, so each pair is solved once.
-        for r in std.num.max<i64>(row - 1, 0)..std.num.min(row + 2, c.side) {
-            for q in std.num.max<i64>(col - 1, 0)..std.num.min(col + 2, c.side) {
-                let j = c.first[(r * c.side + q).to_u64()]
+        for r in std.num.max<i64>(row - 1, 0)..std.num.min(row + 2, c.rows) {
+            for q in std.num.max<i64>(col - 1, 0)..std.num.min(col + 2, c.cols) {
+                let j = c.first[(r * c.cols + q).to_u64()]
                 while j != NOBODY {
                     let b = c.walkers[j.to_u64()]
                     if push_apart(mut a, mut b) { c.walkers[j.to_u64()] = b }
@@ -63,7 +64,7 @@ fn separate(mut c: Crowd, half: f64) {
             }
         }
         c.walkers[i] = a
-        let own = (row * c.side + col).to_u64()
+        let own = (row * c.cols + col).to_u64()
         c.next.push(c.first[own])
         c.first[own] = i.to_u32()
     }
@@ -90,31 +91,33 @@ fn push_apart(mut a: Walker, mut b: Walker) -> bool {
 }
 
 fn leave_obstacles(map: GameMap, mut w: Walker) {
-    let half = map.half()
-    let limit = half - w.radius
+    let half_x = map.half_x()
+    let half_z = map.half_z()
+    let side = half_x - w.radius
+    let end = half_z - w.radius
     // Only the speed into a wall is lost, so whoever is squeezed against it can still leave.
-    if w.x.abs() > limit {
-        w.x = limit.copysign(w.x)
+    if w.x.abs() > side {
+        w.x = side.copysign(w.x)
         if w.vx * w.x > 0.0 { w.vx = 0.0 }
     }
-    if w.z.abs() > limit {
-        w.z = limit.copysign(w.z)
+    if w.z.abs() > end {
+        w.z = end.copysign(w.z)
         if w.vz * w.z > 0.0 { w.vz = 0.0 }
     }
-    let c0 = (w.x - w.radius + half).floor().to_i64()
-    let c1 = (w.x + w.radius + half).floor().to_i64()
-    let r0 = (w.z - w.radius + half).floor().to_i64()
-    let r1 = (w.z + w.radius + half).floor().to_i64()
-    for r in std.num.max<i64>(r0, 0)..std.num.min(r1 + 1, map.size) {
-        for c in std.num.max<i64>(c0, 0)..std.num.min(c1 + 1, map.size) {
+    let c0 = (w.x - w.radius + half_x).floor().to_i64()
+    let c1 = (w.x + w.radius + half_x).floor().to_i64()
+    let r0 = (w.z - w.radius + half_z).floor().to_i64()
+    let r1 = (w.z + w.radius + half_z).floor().to_i64()
+    for r in std.num.max<i64>(r0, 0)..std.num.min(r1 + 1, map.rows) {
+        for c in std.num.max<i64>(c0, 0)..std.num.min(c1 + 1, map.cols) {
             if map.is_blocked(r, c) { leave_cell(map, r, c, mut w) }
         }
     }
 }
 
 fn leave_cell(map: GameMap, row: i64, col: i64, mut w: Walker) {
-    let left = col.to_f64() - map.half()
-    let top = row.to_f64() - map.half()
+    let left = col.to_f64() - map.half_x()
+    let top = row.to_f64() - map.half_z()
     let nx = w.x - w.x.max(left).min(left + 1.0)
     let nz = w.z - w.z.max(top).min(top + 1.0)
     let d = length2(nx, nz)

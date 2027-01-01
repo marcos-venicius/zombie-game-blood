@@ -57,15 +57,16 @@ export class Hud {
   }
 
   /** A phase begins: everything shows for a moment, then shrinks to the corners and leaves the view free. */
-  phase(phase: number): void {
-    this.banner(`Fase ${phase}`, 1400);
+  phase({ phase, boss }: State): void {
+    if (boss) this.banner(`Fase ${phase}: chefão`, 2200, 'boss');
+    else this.banner(`Fase ${phase}`, 1400);
     $('hud').classList.remove('compact');
     clearTimeout(this.compactTimer);
     this.compactTimer = window.setTimeout(() => $('hud').classList.add('compact'), FULL_HUD_MS);
   }
 
   update(sim: State, medkits: Point[], minigun: Item | undefined, fuel: Item | undefined, project: Project): void {
-    const { goal, player } = sim;
+    const { goal, player, boss } = sim;
     // The number runs after the real score instead of jumping to it.
     const gap = sim.score - this.score;
     if (gap < 0) this.score = sim.score;
@@ -77,9 +78,17 @@ export class Hud {
     const left = Math.ceil(sim.holdSeconds - sim.held);
     this.set(
       'objective',
-      sim.status === 'cleared' ? 'Zona conquistada' : sim.inZone ? `Segure por ${left} s` : sim.held > 0 ? `Volte ao X, faltam ${left} s` : `Chegue ao X e segure ${left} s`,
+      boss ? (sim.status === 'cleared' ? 'Chefão derrotado' : 'Mate o chefão') : sim.status === 'cleared' ? 'Zona conquistada' : sim.inZone ? `Segure por ${left} s` : sim.held > 0 ? `Volte ao X, faltam ${left} s` : `Chegue ao X e segure ${left} s`,
     );
     this.fill('zone-bar', sim.held / sim.holdSeconds);
+    $('mission').classList.toggle('no-zone', !!boss);
+    $('boss').hidden = !boss || sim.status !== 'running';
+    if (boss) {
+      this.fill('boss-bar', boss.hp / boss.maxHp);
+      // Falls behind like the one of the player.
+      this.fill('boss-ghost', boss.hp / boss.maxHp);
+      $('boss').classList.toggle('angry', boss.hp < boss.maxHp / 2);
+    }
     $('mission').classList.toggle('active', sim.inZone && sim.status === 'running');
 
     this.set('hp', String(Math.ceil(sim.hp)));
@@ -122,7 +131,7 @@ export class Hud {
     this.ready = ready;
 
     const radius = this.config.zoneRadius;
-    this.point('pointer', goal, project, player, radius, sim.status === 'running');
+    this.point('pointer', boss ?? goal, project, player, boss ? this.config.zombies.boss.radius : radius, sim.status === 'running');
     const nearest = medkits.reduce<Point | null>((a, b) => (a && distance(a, player) <= distance(b, player) ? a : b), null);
     this.point('gun-pointer', minigun ?? goal, project, player, 0, sim.status === 'running' && !!minigun);
     this.point('fuel-pointer', fuel ?? goal, project, player, 0, sim.status === 'running' && !!fuel && sim.fuel < this.config.fuelCarried);
@@ -158,7 +167,8 @@ export class Hud {
     // The whole panels at the top cover what is under them.
     const compact = $('hud').classList.contains('compact');
     const top = compact ? 40 : Math.max(120, h * 0.16);
-    const margin = compact ? Math.max(64, h * 0.08) : Math.max(160, h * 0.21);
+    // Below the life of the boss, too.
+    const margin = compact ? Math.max(64, h * 0.08) + ($('boss').hidden ? 0 : $('boss').getBoundingClientRect().bottom - 16) : Math.max(160, h * 0.21);
     pointer.hidden = !wanted || (at.x > 40 && at.x < w - 40 && at.y > (radius ? 40 : top) && at.y < h - 40);
     if (pointer.hidden) return;
     const dx = at.x - w / 2;

@@ -16,7 +16,8 @@ it('reads the configuration and the ranking', () => {
 it('plays: moves, shoots, bombs and reports it all', () => {
   const sim = rules.newMatch(1, 7);
   const before = sim.state();
-  expect(before).toMatchObject({ phase: 1, status: 'running', hp: 100, holdSeconds: 10, size: 72, phasesCleared: 0 });
+  expect(before).toMatchObject({ phase: 1, status: 'running', hp: 100, holdSeconds: 10, phasesCleared: 0, boss: null });
+  expect(before.width * before.depth).toBeGreaterThan(50 * 60);
   expect(before.player).toMatchObject(before.start);
   expect(sim.blocks().length).toBeGreaterThan(20);
   expect(sim.zombies().length).toBe(23);
@@ -57,7 +58,7 @@ it('continues a saved match on the same map', () => {
 it('takes the totals to the next phase', () => {
   const saved = { hp: 42.5, bombCooldown: 3, score: 90, kills: 9, rankedKills: 9, phaseKills: 9, medkits: 2, medkitIn: 12.5, fury: 7, minigunsTaken: 1, minigun: 5, fuel: 2, fuelIn: 9 };
   const sim = rules.newMatch(4, 77, saved);
-  sim.enterPhase(5, 1);
+  sim.enterPhase(6, 1);
   expect(sim.state()).toMatchObject({ ...saved, phaseKills: 0 });
   sim.free();
 });
@@ -114,13 +115,13 @@ it('finds fuel, lights a wall of fire and burns who touches it', () => {
 });
 
 it('keeps 300 zombies well under the 16 ms of a frame', () => {
-  let sim = rules.newMatch(60, 9);
+  let sim = rules.newMatch(61, 9);
   const times: number[] = [];
   for (let i = 0; times.length < 600 && i < 6000; i++) {
     // Starts over whenever the horde kills the player.
     if (sim.state().status === 'dead') {
       sim.free();
-      sim = rules.newMatch(60, 9 + i);
+      sim = rules.newMatch(61, 9 + i);
     }
     const t = performance.now();
     sim.step({ ...still, aimX: Math.sin(i / 30) * 40, aimZ: Math.cos(i / 30) * 40, firing: true });
@@ -132,4 +133,33 @@ it('keeps 300 zombies well under the 16 ms of a frame', () => {
   times.sort((a, b) => a - b);
   console.log(`280 to 300 zombies: median ${times[300].toFixed(2)} ms, p99 ${times[594].toFixed(2)} ms`);
   expect(times[300]).toBeLessThan(4);
+});
+
+it('brings a boss that spits acid', () => {
+  const sim = rules.newMatch(5, 7);
+  const { boss } = sim.state();
+  expect(boss!.hp).toBe(boss!.maxHp);
+  expect(sim.zombies().filter((z) => z.kind === 'boss')).toHaveLength(1);
+  expect(sim.takeEvents()).toEqual([{ type: 'roar', x: expect.closeTo(boss!.x, 3), z: expect.closeTo(boss!.z, 3) }]);
+  expect(rules.config.zombies.boss.height).toBeGreaterThan(rules.config.zombies.tank.height);
+  sim.free();
+  const seen = new Set<string>();
+  let puddle = 0;
+  // Who stands still may die to the others before the acid lands, so it takes a few matches.
+  for (let seed = 1; seed < 9; seed++) {
+    const match = rules.newMatch(5, seed);
+    for (let i = 0; i < 60 * 40 && match.state().status === 'running'; i++) {
+      match.step(still);
+      for (const e of match.takeEvents()) seen.add(e.type);
+      const [spit] = match.spits();
+      if (spit) {
+        expect(spit.flight).toBeGreaterThan(0.7);
+        expect(spit.timeLeft).toBeLessThanOrEqual(spit.flight);
+      }
+      puddle = Math.max(puddle, match.puddles()[0]?.timeLeft ?? 0);
+    }
+    match.free();
+  }
+  expect(puddle).toBeCloseTo(rules.config.acid.seconds, 1);
+  expect([...seen]).toEqual(expect.arrayContaining(['spat', 'splash', 'hurt']));
 });

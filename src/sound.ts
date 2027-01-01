@@ -26,6 +26,10 @@ const SOUNDS = {
   heal: { files: ['heal'], gain: 0.6, voices: 1, gap: 0.3 },
   fuel: { files: ['fuel'], gain: 0.7, voices: 1, gap: 0.3 },
   lit: { files: ['lit'], gain: 0.9, voices: 2, gap: 0.2 },
+  roar: { files: ['roar'], gain: 0.95, voices: 1, gap: 1 },
+  spat: { files: ['spat'], gain: 0.8, voices: 2, gap: 0.2 },
+  splash: { files: ['splash'], gain: 0.9, voices: 3, gap: 0.08 },
+  bossdeath: { files: ['bossdeath'], gain: 1, voices: 1, gap: 1 },
   zone: { files: ['zone'], gain: 0.12, voices: 1, gap: 1.5 },
   tick: { files: ['tick'], gain: 0.3, voices: 8, gap: 0.03 },
   click: { files: ['click'], gain: 0.4, voices: 2, gap: 0.05 },
@@ -37,11 +41,13 @@ const SOUNDS = {
   common: { files: ['groan1', 'groan2'], gain: 0.34, voices: 4, gap: 0.2 },
   runner: { files: ['runner'], gain: 0.24, voices: 2, gap: 0.6 },
   tank: { files: ['tank'], gain: 0.55, voices: 2, gap: 1.2 },
+  boss: { files: ['tank'], gain: 0.8, voices: 1, gap: 2 },
 } satisfies Record<string, { files: string[]; gain: number; voices: number; gap: number }>;
 type Name = keyof typeof SOUNDS;
 /** The ones the menus use. */
 export type Cue = 'tick' | 'click' | 'levelup' | 'rankup' | 'leveldown';
 
+type Track = 'menu' | 'match' | 'boss';
 const MUSIC_GAIN = 0.75;
 /** Below this much life the heart is heard. */
 const LOW_HP = 30;
@@ -127,7 +133,7 @@ export class Sound {
   private music: Loop | null = null;
   /** Plays while a wall of fire burns. */
   private blaze: Loop | null = null;
-  private track: 'menu' | 'match' = 'menu';
+  private track: Track = 'menu';
   private untilBeat = 0;
   private bombReady = true;
   private inZone = false;
@@ -172,7 +178,7 @@ export class Sound {
   }
 
   /** Chooses the music. The one playing fades away. */
-  playMusic(track: 'menu' | 'match'): void {
+  playMusic(track: Track): void {
     this.track = track;
     this.keepLooping();
   }
@@ -200,6 +206,8 @@ export class Sound {
     }
     for (const e of events) {
       if (e.type === 'impact') this.play(e.flesh ? 'flesh' : 'ricochet', this.from(player, e));
+      else if (e.type === 'kill' && e.kind === 'boss') this.play('bossdeath', this.from(player, e, 40));
+      else if (e.type === 'roar' || e.type === 'spat' || e.type === 'splash') this.play(e.type, this.from(player, e, e.type === 'roar' ? 60 : 24));
       else if (e.type === 'kill') this.play('fall', this.from(player, e), e.kind === 'tank' ? 0.6 : 1);
       else if (e.type === 'explosion') this.play('explosion', this.from(player, e, 40));
       else if (e.type === 'shot') this.play(e.heavy ? 'heavy' : 'shot');
@@ -253,7 +261,7 @@ export class Sound {
       const distance = Math.hypot(z.x - player.x, z.z - player.z);
       if (distance > HEARING) continue;
       near.push(z);
-      if (z.kind === 'tank' && distance < tankAt) [tank, tankAt] = [z, distance];
+      if ((z.kind === 'tank' || z.kind === 'boss') && distance < tankAt) [tank, tankAt] = [z, distance];
     }
     if (tank) {
       this.stomped += tank.speed * dt;

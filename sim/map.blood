@@ -56,8 +56,10 @@ pub struct Block {
 }
 
 pub struct GameMap {
-    /// Side of the square arena, in 1 m cells.
-    size: i64
+    /// Width and depth of the arena, in 1 m cells.
+    cols: i64
+    rows: i64
+    layout: Layout
     /// For each cell, row by row: 0 when free, or the number of its obstacle counting from 1.
     cells: Vec<u32>
     blocks: Vec<Block>
@@ -65,117 +67,228 @@ pub struct GameMap {
     goal: Point
 }
 
-pub fn GameMap.half(m: GameMap) -> f64 { m.size.to_f64() / 2.0 }
+pub fn GameMap.half_x(m: GameMap) -> f64 { m.cols.to_f64() / 2.0 }
+pub fn GameMap.half_z(m: GameMap) -> f64 { m.rows.to_f64() / 2.0 }
 
 /// The closest point to `p` within the walls of the map.
 pub fn GameMap.inside(m: GameMap, p: Point) -> Point {
-    let limit = m.half() - 0.5
-    Point { x: p.x.max(-limit).min(limit), z: p.z.max(-limit).min(limit) }
+    let side = m.half_x() - 0.5
+    let end = m.half_z() - 0.5
+    Point { x: p.x.max(-side).min(side), z: p.z.max(-end).min(end) }
 }
 
 pub fn GameMap.is_blocked(m: GameMap, row: i64, col: i64) -> bool {
-    row < 0 || col < 0 || row >= m.size || col >= m.size || m.cells[(row * m.size + col).to_u64()] != 0
+    row < 0 || col < 0 || row >= m.rows || col >= m.cols || m.cells[(row * m.cols + col).to_u64()] != 0
 }
 
 /// The cell under a point. A point outside the arena gives the nearest cell.
 pub fn GameMap.cell_of(m: GameMap, p: Point) -> i64 {
-    let half = m.half()
-    let col = std.num.clamp((p.x + half).floor().to_i64(), 0, m.size - 1)
-    let row = std.num.clamp((p.z + half).floor().to_i64(), 0, m.size - 1)
-    row * m.size + col
+    let col = std.num.clamp((p.x + m.half_x()).floor().to_i64(), 0, m.cols - 1)
+    let row = std.num.clamp((p.z + m.half_z()).floor().to_i64(), 0, m.rows - 1)
+    row * m.cols + col
 }
 
 pub fn GameMap.center(m: GameMap, cell: i64) -> Point {
-    let half = m.half()
-    Point { x: (cell % m.size).to_f64() + 0.5 - half, z: (cell / m.size).to_f64() + 0.5 - half }
+    Point { x: (cell % m.cols).to_f64() + 0.5 - m.half_x(), z: (cell / m.cols).to_f64() + 0.5 - m.half_z() }
 }
 
 /// Free cells kept around each obstacle. Two fit the widest zombie, and keep the free space in one piece.
 const GAP: i64 = 2
+/// The boss needs more room.
+const BOSS_GAP: i64 = 4
+
+/// How the obstacles of a phase are arranged.
+@derive(Copy, Eq, Show)
+pub enum Layout {
+    /// A bit of everything, anywhere.
+    Scattered
+    /// Rows of stopped traffic along the avenue.
+    Jam
+    /// Blocks of containers with streets between them.
+    Yard
+    /// Lines of barriers from side to side, with openings.
+    Barricades
+    /// Open in the middle, crowded around.
+    Square
+    /// Where the boss waits: wide open, with some cover.
+    Arena
+}
 
 struct Plot {
     col: i64
     row: i64
     width: i64
     depth: i64
+    height: f64
 }
 
-fn too_close(plot: Plot, half: f64, p: Point, radius: f64) -> bool {
-    let left = plot.col.to_f64() - half
-    let top = plot.row.to_f64() - half
+const LOW: f64 = 1.6
+const CAR: f64 = 2.0
+const TALL: f64 = 3.0
+
+/// A map while its obstacles are being placed.
+struct Builder {
+    map: GameMap
+    rng: Rng
+    gap: i64
+}
+
+fn too_close(map: GameMap, plot: Plot, p: Point, radius: f64) -> bool {
+    let left = plot.col.to_f64() - map.half_x()
+    let top = plot.row.to_f64() - map.half_z()
     let dx = (left - p.x).max(p.x - (left + plot.width.to_f64())).max(0.0)
     let dz = (top - p.z).max(p.z - (top + plot.depth.to_f64())).max(0.0)
     dx * dx + dz * dz < radius * radius
 }
 
-fn is_free(cells: Vec<u32>, size: i64, plot: Plot) -> bool {
-    for r in (plot.row - GAP)..(plot.row + plot.depth + GAP) {
-        for c in (plot.col - GAP)..(plot.col + plot.width + GAP) {
-            if cells[(r * size + c).to_u64()] != 0 { return false }
+/// Puts an obstacle there if it fits, with free cells all around it.
+fn Builder.place(mut b: Builder, plot: Plot) -> bool {
+    let gap = b.gap
+    if plot.col < gap || plot.row < gap || plot.col + plot.width + gap > b.map.cols || plot.row + plot.depth + gap > b.map.rows { return false }
+    if too_close(b.map, plot, b.map.start, 5.0) || too_close(b.map, plot, b.map.goal, 7.0) { return false }
+    for r in (plot.row - gap)..(plot.row + plot.depth + gap) {
+        for c in (plot.col - gap)..(plot.col + plot.width + gap) {
+            if b.map.cells[(r * b.map.cols + c).to_u64()] != 0 { return false }
         }
     }
+    let number = b.map.blocks.len().to_u32() + 1
+    for r in plot.row..(plot.row + plot.depth) {
+        for c in plot.col..(plot.col + plot.width) { b.map.cells[(r * b.map.cols + c).to_u64()] = number }
+    }
+    let width = plot.width.to_f64()
+    let depth = plot.depth.to_f64()
+    b.map.blocks.push(Block {
+        x: plot.col.to_f64() + width / 2.0 - b.map.half_x()
+        z: plot.row.to_f64() + depth / 2.0 - b.map.half_z()
+        width
+        depth
+        height: plot.height
+    })
     true
 }
 
-fn random_plot(mut rng: Rng, size: i64) -> (Plot, f64) {
-    let roll = rng.next()
-    let width: i64 = 0
-    let depth: i64 = 0
-    let height: f64 = 3.0
-    if roll < 0.45 {
-        width = rng.between(2, 3)
-        depth = rng.between(2, 3)
-        height = 1.6
-    } else if roll < 0.8 {
-        let long = rng.between(5, 11)
-        let thin = rng.between(1, 2)
-        let across = rng.next() < 0.5
-        width = if across { long } else { thin }
-        depth = if across { thin } else { long }
-        height = 2.0
-    } else {
-        width = rng.between(5, 8)
-        depth = rng.between(5, 8)
+/// Tries random obstacles in random places until there is one for every `area` square meters, or no luck left.
+/// `middle` is the share of the map, from its center, that stays open.
+fn Builder.scatter(mut b: Builder, area: f64, middle: f64) {
+    let cells = (b.map.cols * b.map.rows).to_f64()
+    let target = (cells / area).round().to_u64()
+    for _ in 0..(cells / 12.0).round().to_u64() {
+        if b.map.blocks.len() >= target { break }
+        let roll = b.rng.next()
+        let width = b.rng.between(2, 3)
+        let depth = b.rng.between(2, 3)
+        let height = LOW
+        if roll >= 0.8 {
+            width = b.rng.between(5, 8)
+            depth = b.rng.between(5, 8)
+            height = TALL
+        } else if roll >= 0.45 {
+            let long = b.rng.between(5, 11)
+            let thin = b.rng.between(1, 2)
+            let across = b.rng.next() < 0.5
+            width = if across { long } else { thin }
+            depth = if across { thin } else { long }
+            height = CAR
+        }
+        let col = b.rng.between(b.gap, b.map.cols - b.gap - width)
+        let row = b.rng.between(b.gap, b.map.rows - b.gap - depth)
+        let x = ((col * 2 + width).to_f64() / b.map.cols.to_f64() - 1.0) / middle.max(0.001)
+        let z = ((row * 2 + depth).to_f64() / b.map.rows.to_f64() - 1.0) / middle.max(0.001)
+        if x * x + z * z < 1.0 { continue }
+        let _ = b.place(Plot { col, row, width, depth, height })
     }
-    let col = rng.between(GAP, size - GAP - width)
-    let row = rng.between(GAP, size - GAP - depth)
-    (Plot { col, row, width, depth }, height)
+}
+
+fn Builder.jam(mut b: Builder) {
+    let col = b.rng.between(3, 5)
+    while col + 2 < b.map.cols {
+        let row = b.rng.between(2, 9)
+        while row + 5 < b.map.rows {
+            let long = if b.rng.next() < 0.55 { 5i64 } else { b.rng.between(6, 11) }
+            if b.rng.next() < 0.68 { let _ = b.place(Plot { col, row, width: 2, depth: long, height: CAR }) }
+            row += long + b.rng.between(2, 5)
+        }
+        col += b.rng.between(5, 7)
+    }
+}
+
+fn Builder.yard(mut b: Builder) {
+    let row = b.rng.between(3, 6)
+    while row + 5 < b.map.rows {
+        let col = b.rng.between(3, 7)
+        let deep = b.rng.between(5, 8)
+        while col + 5 < b.map.cols {
+            let width = b.rng.between(5, 8)
+            if b.rng.next() < 0.78 { let _ = b.place(Plot { col, row, width, depth: deep, height: TALL }) }
+            col += width + b.rng.between(4, 7)
+        }
+        row += deep + b.rng.between(4, 6)
+    }
+}
+
+fn Builder.barricades(mut b: Builder) {
+    let row = b.rng.between(9, 13)
+    while row + 3 < b.map.rows {
+        let col = b.rng.between(2, 6)
+        while col + 5 < b.map.cols {
+            let long = b.rng.between(6, 11)
+            let _ = b.place(Plot { col, row: row + b.rng.between(-1, 1), width: long, depth: 1, height: CAR })
+            col += long + b.rng.between(3, 6)
+        }
+        row += b.rng.between(10, 13)
+    }
 }
 
 pub fn generate_map(phase: u32, seed: u32) -> GameMap {
     let rng = Rng { state: seed }
-    let size = std.num.min<i64>(100, 68 + phase.to_i64() * 4)
-    let side = size.to_f64()
-    let half = side / 2.0
-    let cells: Vec<u32> = Vec.filled((size * size).to_u64(), 0)
-    let blocks: Vec<Block> = []
+    let boss = is_boss_phase(phase)
+    let layout = if boss { Layout.Arena } else {
+        match rng.between(0, 4) {
+            0 => Layout.Scattered
+            1 => Layout.Jam
+            2 => Layout.Yard
+            3 => Layout.Barricades
+            _ => Layout.Square
+        }
+    }
+    // Later phases are larger, and each map is its own mix of wide and deep.
+    let base = std.num.min<i64>(92, 66 + phase.to_i64() * 3).to_f64()
+    let wide = 0.76 + rng.next() * 0.5
+    let deep = (1.9 - wide + rng.next() * 0.2).max(0.9)
+    let cols = if boss { rng.between(56, 68) } else { (base * wide).round().to_i64() }
+    let rows = if boss { rng.between(58, 68) } else { (base * deep).round().to_i64() }
 
     // The player starts at the bottom and the X is at the top, both away from the walls.
-    let start = Point { x: (rng.next() - 0.5) * (side * 0.6), z: half - 8.0 }
-    let goal = Point { x: (rng.next() - 0.5) * (side * 0.6), z: 11.0 - half }
-
-    let attempts = (side * side / 12.0).round().to_u64()
-    let target = (side * side / 95.0).round().to_u64()
-    for _ in 0..attempts {
-        if blocks.len() >= target { break }
-        let (plot, height) = random_plot(mut rng, size)
-        if too_close(plot, half, start, 5.0) || too_close(plot, half, goal, 7.0) { continue }
-        if !is_free(cells, size, plot) { continue }
-        let number = blocks.len().to_u32() + 1
-        for r in plot.row..(plot.row + plot.depth) {
-            for c in plot.col..(plot.col + plot.width) { cells[(r * size + c).to_u64()] = number }
+    let side = cols.to_f64() * 0.72
+    let half_z = rows.to_f64() / 2.0
+    let start = Point { x: (rng.next() - 0.5) * side, z: half_z - 8.0 }
+    let goal = Point { x: (rng.next() - 0.5) * side, z: 11.0 - half_z }
+    let map = GameMap { cols, rows, layout, cells: Vec.filled((cols * rows).to_u64(), 0), blocks: [], start, goal }
+    let b = Builder { map: move map, rng: move rng, gap: if boss { BOSS_GAP } else { GAP } }
+    match layout {
+        .Scattered => b.scatter(95.0, 0.0)
+        .Jam => {
+            b.jam()
+            b.scatter(85.0, 0.0)
         }
-        let width = plot.width.to_f64()
-        let depth = plot.depth.to_f64()
-        blocks.push(Block { x: plot.col.to_f64() + width / 2.0 - half, z: plot.row.to_f64() + depth / 2.0 - half, width, depth, height })
+        .Yard => {
+            b.yard()
+            b.scatter(110.0, 0.0)
+        }
+        .Barricades => {
+            b.barricades()
+            b.scatter(95.0, 0.0)
+        }
+        .Square => b.scatter(100.0, 0.55)
+        .Arena => b.scatter(330.0, 0.25)
     }
-    GameMap { size, cells: move cells, blocks: move blocks, start, goal }
+    b.map
 }
 
 /// Distance from a point to the first obstacle in a direction (unit vector), up to `limit`.
 pub fn GameMap.cast(m: GameMap, from: Point, dx: f64, dz: f64, limit: f64) -> f64 {
-    let px = from.x + m.half()
-    let pz = from.z + m.half()
+    let px = from.x + m.half_x()
+    let pz = from.z + m.half_z()
     let col = px.floor().to_i64()
     let row = pz.floor().to_i64()
     let step_c: i64 = if dx > 0.0 { 1 } else { -1 }

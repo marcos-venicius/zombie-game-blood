@@ -31,13 +31,15 @@ interface Exports {
   game_minigun(game: bigint, out: number, length: number): number;
   game_fuel(game: bigint, out: number, length: number): number;
   game_walls(game: bigint, out: number, length: number): number;
+  game_spits(game: bigint, out: number, length: number): number;
+  game_puddles(game: bigint, out: number, length: number): number;
   game_events(game: bigint, out: number, length: number): number;
   game_config(out: number, length: number): number;
   rank_info(pr: number, out: number, length: number): number;
   rank_settle(pr: number, phasesCleared: number, rankedKills: number, out: number, length: number): number;
 }
 
-export const KINDS = ['common', 'runner', 'tank'] as const;
+export const KINDS = ['common', 'runner', 'tank', 'boss'] as const;
 export type ZombieKind = (typeof KINDS)[number];
 const STATUSES = ['running', 'cleared', 'dead'] as const;
 
@@ -129,9 +131,16 @@ export interface Bomb extends Point {
   timeLeft: number;
 }
 
-/** A medkit, a can of fuel or a minigun waiting on the map. */
+/** A medkit, a can of fuel, a minigun or a puddle of acid, for as long as it stays on the map. */
 export interface Item extends Point {
   timeLeft: number;
+}
+
+/** Acid in the air, from the boss's mouth to where it will land. */
+export interface Spit extends Line {
+  timeLeft: number;
+  /** Seconds the whole way takes. */
+  flight: number;
 }
 
 export type SimEvent =
@@ -149,7 +158,11 @@ export type SimEvent =
   | { type: 'broke'; x: number; z: number }
   | { type: 'fuel'; x: number; z: number }
   /** A wall of fire was lit. */
-  | { type: 'lit'; x: number; z: number; to: Point };
+  | { type: 'lit'; x: number; z: number; to: Point }
+  /** The boss showed up or got angry, spat, and its acid landed. */
+  | { type: 'roar'; x: number; z: number }
+  | { type: 'spat'; x: number; z: number }
+  | { type: 'splash'; x: number; z: number };
 
 export interface RankInfo {
   /** 0 to 29. */
@@ -201,11 +214,13 @@ export async function loadRules(wasm: BufferSource) {
     medkit: { carried: c[19], heal: c[20], use: c[21] },
     minigunShots: c[22],
     fuelCarried: c[23],
+    acid: { radius: c[29], seconds: c[30] },
     wall: { shortest: c[24], longest: c[25], seconds: c[26] },
     zombies: {
       common: { radius: c[13], height: c[14] },
       runner: { radius: c[15], height: c[16] },
       tank: { radius: c[17], height: c[18] },
+      boss: { radius: c[27], height: c[28] },
     } satisfies Record<ZombieKind, { radius: number; height: number }>,
   };
 
@@ -251,7 +266,9 @@ export async function loadRules(wasm: BufferSource) {
           rankedKills: s[9],
           phasesCleared: s[10],
           player: { x: s[11], z: s[12], prevX: s[13], prevZ: s[14], yaw: s[15] },
-          size: s[16],
+          /** Meters of the arena. */
+          width: s[16],
+          depth: s[31],
           goal: { x: s[17], z: s[18] },
           start: { x: s[19], z: s[20] },
           phaseKills: s[21],
@@ -265,6 +282,8 @@ export async function loadRules(wasm: BufferSource) {
           minigun: s[28],
           fuel: s[29],
           fuelIn: s[30],
+          /** Only in the phases with a boss, which have no zone. */
+          boss: s[32] === 1 ? { hp: s[33], maxHp: s[34], x: s[35], z: s[36] } : null,
         };
       },
       step(i: SimInput): void {
@@ -297,6 +316,9 @@ export async function loadRules(wasm: BufferSource) {
       fuel: () => list<Item>(e.game_fuel, 3, (v, a) => ({ x: v[a], z: v[a + 1], timeLeft: v[a + 2] }))[0] as Item | undefined,
       walls: () =>
         list<Wall>(e.game_walls, 5, (v, a) => ({ from: { x: v[a], z: v[a + 1] }, to: { x: v[a + 2], z: v[a + 3] }, timeLeft: v[a + 4] })),
+      spits: () =>
+        list<Spit>(e.game_spits, 6, (v, a) => ({ from: { x: v[a], z: v[a + 1] }, to: { x: v[a + 2], z: v[a + 3] }, timeLeft: v[a + 4], flight: v[a + 5] })),
+      puddles: () => list<Item>(e.game_puddles, 3, (v, a) => ({ x: v[a], z: v[a + 1], timeLeft: v[a + 2] })),
       /** What happened since the last call. */
       takeEvents: () =>
         list<SimEvent>(e.game_events, 5, (v, a) => {
@@ -315,6 +337,9 @@ export async function loadRules(wasm: BufferSource) {
             case 11: return { type: 'broke', ...at };
             case 12: return { type: 'fuel', ...at };
             case 13: return { type: 'lit', ...at, to: { x: v[a + 3], z: v[a + 4] } };
+            case 14: return { type: 'roar', ...at };
+            case 15: return { type: 'spat', ...at };
+            case 16: return { type: 'splash', ...at };
             default: return { type: 'hurt' };
           }
         }),

@@ -32,6 +32,7 @@ fn place(mut s: zombie.Sim, kind: zombie.Kind, at: zombie.Point) {
 test "fuel appears less often than medkits, in the open, and goes away" {
     for seed in 0..40u32 {
         let s = quiet(1 + seed % 12, seed * 31 + 1)
+        if zombie.is_boss_phase(s.phase) { continue }
         run(mut s, zombie.FUEL_FIRST - 0.5)
         assert s.fuel_drop is .None
         run(mut s, 1.0)
@@ -77,6 +78,7 @@ test "a line too short costs nothing, and one too long is cut" {
     let short = across(s, 6.0, zombie.WALL_SHORTEST - 0.1)
     s.step(short)
     assert s.totals.fuel == 2 && s.walls.len() == 0
+    s.player.body.x = 0.0
     let long = across(s, 6.0, 30.0)
     s.step(long)
     assert s.totals.fuel == 1
@@ -96,7 +98,7 @@ test "no wall is lit while using a medkit" {
 
 test "every kind of zombie that touches the fire dies burned and gives its points, in any phase" {
     for kind in [zombie.Kind.Common, zombie.Kind.Runner, zombie.Kind.Tank] {
-        let s = quiet(40, 3)
+        let s = quiet(41, 3)
         s.totals.fuel = 1
         let line = across(s, 6.0, 8.0)
         s.step(line)

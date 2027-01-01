@@ -23,6 +23,8 @@ fn shots(s: zombie.Sim) -> u32 {
 test "medkits appear near the player, in the open, and go away" {
     for seed in 0..40u32 {
         let s = quiet(1 + seed % 12, seed * 31 + 1)
+        // Without its boss, a boss phase ends at once.
+        if zombie.is_boss_phase(s.phase) { continue }
         run(mut s, zombie.MEDKIT_FIRST - 0.5)
         assert s.medkits.len() == 0
         run(mut s, 1.0)

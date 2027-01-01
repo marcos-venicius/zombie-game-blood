@@ -89,6 +89,7 @@ function enterPhase(phase: number): void {
   seed = randomSeed();
   sim.enterPhase(phase, seed);
   showPhase();
+  playMatchMusic();
 }
 
 function showPhase(): void {
@@ -96,6 +97,10 @@ function showPhase(): void {
   view.load(state, sim.blocks());
   accumulator = 0;
   drawing = null;
+}
+
+function playMatchMusic(): void {
+  sound.playMusic(state.boss ? 'boss' : 'match');
 }
 
 function keepPending(): void {
@@ -133,13 +138,13 @@ function play(): void {
 /** Goes into the match that is ready, new or saved. */
 function start(): void {
   sound.setPaused(false);
-  sound.playMusic('match');
+  playMatchMusic();
   input.reset();
   mode = 'playing';
   keepPending();
   Screens.hide();
   hud.show(true);
-  hud.phase(state.phase);
+  hud.phase(state);
 }
 
 function togglePause(): void {
@@ -215,7 +220,7 @@ function step(): void {
   if (wasRunning && state.status === 'cleared') {
     keepPending();
     breakLeft = PHASE_BREAK;
-    hud.banner(`Fase ${state.phase} concluída`, PHASE_BREAK * 1000 - 300);
+    hud.banner(state.boss ? 'Chefão derrotado' : `Fase ${state.phase} concluída`, PHASE_BREAK * 1000 - 300);
   } else if (wasRunning && state.status === 'dead') {
     mode = 'ending';
     keepPending();
@@ -254,7 +259,7 @@ function advance(now: number): void {
     if (state.status === 'cleared' && breakLeft <= 0) {
       enterPhase(state.phase + 1);
       keepPending();
-      hud.phase(state.phase);
+      hud.phase(state);
     }
   }
   unsaved += dt;

@@ -1,0 +1,144 @@
+namespace zombie.boss_tests
+
+fn still() -> zombie.Input { zombie.Input { aim: zombie.Point { x: 0.0, z: 0.0 } } }
+
+/// A boss phase with nobody but the boss.
+fn duel(seed: u32) -> zombie.Sim {
+    let s = zombie.Sim.new(5, seed, zombie.Totals {})
+    s.level.target_alive = 0
+    s.zombies.retain { z => z.kind == .Boss }
+    s.events.clear()
+    s
+}
+
+/// Puts the boss this far ahead of the player, in an arena without obstacles.
+fn face(mut s: zombie.Sim, ahead: f64) {
+    for i in 0..s.map.cells.len() { s.map.cells[i] = 0 }
+    s.map.blocks.clear()
+    s.player.body.x = 0.0
+    s.zombies[0].body.x = 0.0
+    s.zombies[0].body.z = s.player.body.z - ahead
+}
+
+test "the last phase of each level has one boss, out of sight, and the others have none" {
+    for phase in 1..21u32 {
+        let s = zombie.Sim.new(phase, phase * 77, zombie.Totals {})
+        let bosses: u64 = 0
+        for z in s.zombies { if z.kind == .Boss { bosses += 1 } }
+        assert bosses == (if phase % 5 == 0 { 1u64 } else { 0u64 })
+        if s.boss() is .Some(boss) { assert !zombie.on_screen(s.player.body.at(), boss.body.at()) }
+    }
+}
+
+test "the X does nothing in a boss phase, and killing the boss ends it" {
+    let s = duel(9)
+    s.totals.hp = 50.0
+    s.player.body.x = s.map.goal.x
+    s.player.body.z = s.map.goal.z
+    s.zombies[0].body.x = s.map.start.x
+    s.zombies[0].body.z = s.map.start.z
+    s.hold_seconds = 0.1
+    for _ in 0..30u64 { s.step(still()) }
+    assert s.status == .Running && s.held == 0.0
+    assert s.spawn(.Common)
+    for i in 0..s.zombies.len() { if s.zombies[i].kind == .Boss { s.zombies[i].hp = 1.0 } else { s.zombies[i].body.z = s.map.goal.z + 9.0 } }
+    let .Some(boss) = s.boss() else { assert false; return }
+    s.bombs.push(zombie.Bomb { at: boss.body.at(), time_left: 0.0 })
+    s.step(still())
+    assert s.status == .Cleared && s.zombies.len() == 0 && s.phases_cleared() == 5
+    assert s.totals.hp == 80.0
+    assert s.totals.score == zombie.Kind.Boss.spec().points
+}
+
+test "a boss reaches and kills who stands still, with acid on the way" {
+    for seed in 1..9u32 {
+        let s = duel(seed * 101)
+        let spat = false
+        let steps: u64 = 0
+        while s.status == .Running && steps < 60 * 60 {
+            s.step(still())
+            if s.spits.len() > 0 { spat = true }
+            steps += 1
+        }
+        assert s.status == .Dead && spat
+    }
+}
+
+test "the acid hurts where it lands, and its puddle for some seconds more" {
+    let s = duel(9)
+    face(mut s, 15.0)
+    s.spit_in = 0.0
+    while s.spits.len() == 0 { s.step(still()) }
+    let flight = s.spits[0].flight
+    assert flight >= zombie.ACID_FLIGHT && s.spits[0].to.distance(s.player.body.at()) < 0.1
+    s.zombies[0].speed = 0.0
+    s.spit_in = 99.0
+    for _ in 0..(flight / zombie.STEP).to_u64() - 2 { s.step(still()) }
+    assert s.totals.hp == 100.0
+    for _ in 0..4u64 { s.step(still()) }
+    assert s.totals.hp == 100.0 - zombie.ACID_SPLASH && s.puddles.len() == 1
+    for _ in 0..60u64 { s.step(still()) }
+    assert s.totals.hp < 100.0 - zombie.ACID_SPLASH
+    // Out of it, no more harm.
+    s.player.body.x += zombie.ACID_RADIUS + 1.0
+    let hp = s.totals.hp
+    for _ in 0..(zombie.ACID_SECONDS / zombie.STEP).to_u64() { s.step(still()) }
+    assert s.totals.hp == hp && s.puddles.len() == 0
+}
+
+test "walking away in time escapes the splash" {
+    let s = duel(9)
+    face(mut s, 15.0)
+    s.spit_in = 0.0
+    while s.spits.len() == 0 { s.step(still()) }
+    s.zombies[0].speed = 0.0
+    s.spit_in = 99.0
+    for _ in 0..90u64 { s.step(zombie.Input { move_x: 1.0, ..still() }) }
+    assert s.totals.hp == 100.0
+}
+
+test "below half its life the boss roars and spits three at a time" {
+    let s = duel(9)
+    face(mut s, 15.0)
+    s.zombies[0].hp = s.boss_hp * 0.4
+    while s.spits.len() == 0 { s.step(still()) }
+    assert s.angry && s.spits.len() == 3
+}
+
+test "an obstacle in between stops the acid" {
+    let s = duel(9)
+    face(mut s, 15.0)
+    let cell = s.map.cell_of(zombie.Point { x: 0.0, z: s.player.body.z - 8.0 })
+    for i in cell - 6..cell + 7 { s.map.cells[i.to_u64()] = 1 }
+    s.map.blocks.push(zombie.Block { x: 0.0, z: s.player.body.z - 8.0, width: 13.0, depth: 1.0, height: 3.0 })
+    s.zombies[0].speed = 0.0
+    s.spit_in = 0.0
+    for _ in 0..120u64 { s.step(still()) }
+    assert s.spits.len() == 0 && s.puddles.len() == 0
+}
+
+test "a wall of fire takes part of the boss's life, not all of it" {
+    let s = duel(9)
+    face(mut s, 15.0)
+    s.zombies[0].speed = 0.0
+    s.spit_in = 99.0
+    let at = s.zombies[0].body.at()
+    s.walls.push(zombie.Wall { line: zombie.Line { from: zombie.Point { x: at.x - 3.0, z: at.z }, to: zombie.Point { x: at.x + 3.0, z: at.z } }, time_left: 1.0 })
+    for _ in 0..60 * 6u64 { s.step(still()) }
+    let left = s.zombies[0].hp / s.boss_hp
+    assert left > 0.8 && left < 0.9 && s.zombies[0].burning == 0.0
+}
+
+test "one full minigun does not kill the boss by itself" {
+    let s = duel(9)
+    face(mut s, 15.0)
+    s.totals.minigun = zombie.MINIGUN_SHOTS
+    while s.totals.minigun > 0 {
+        s.totals.hp = 100.0
+        let .Some(boss) = s.boss() else { assert false; return }
+        s.step(zombie.Input { aim: boss.body.at(), firing: true })
+    }
+    assert s.status == .Running
+    let left = s.zombies[0].hp / s.boss_hp
+    assert left > 0.1 && left < 0.5
+}
