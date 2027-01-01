@@ -1,6 +1,7 @@
 import type { Config, Point, Sim, SimEvent, State, Zombie, ZombieKind } from './sim';
 import { isNight } from './phase';
 import { BOMB_DROP, LANDING } from './render/signal';
+import type { Surface } from './render/street';
 
 /** To change a sound, replace its file in src/assets/sounds. */
 const FILES = import.meta.glob<string>(['./assets/sounds/*.mp3', './assets/sounds/fala/*.mp3'], { eager: true, query: '?url', import: 'default' });
@@ -12,8 +13,9 @@ const SOUNDS = {
   landed: { files: ['landed'], gain: 0.7, voices: 1, gap: 1 },
   armed: { files: ['armed'], gain: 0.8, voices: 1, gap: 1 },
   broke: { files: ['broke'], gain: 0.9, voices: 1, gap: 1 },
-  flesh: { files: ['flesh'], gain: 0.3, voices: 4, gap: 0.05 },
-  ricochet: { files: ['ricochet'], gain: 0.16, voices: 3, gap: 0.08 },
+  flesh: { files: ['flesh1', 'flesh2', 'flesh3'], gain: 0.3, voices: 4, gap: 0.05 },
+  metal: { files: ['metal1', 'metal2', 'metal3'], gain: 0.24, voices: 4, gap: 0.05 },
+  concrete: { files: ['concrete1', 'concrete2', 'concrete3'], gain: 0.3, voices: 4, gap: 0.05 },
   fall: { files: ['fall'], gain: 0.32, voices: 5, gap: 0.05 },
   explosion: { files: ['explosion'], gain: 1, voices: 3, gap: 0.1 },
   flare: { files: ['flare'], gain: 0.6, voices: 1, gap: 0.3 },
@@ -232,7 +234,7 @@ export class Sound {
   }
 
   /** Call once per frame while the match runs. */
-  update(sim: Sim, state: State, events: SimEvent[], dt: number): void {
+  update(sim: Sim, state: State, events: SimEvent[], dt: number, surfaceAt: (x: number, z: number) => Surface): void {
     const { player } = state;
     this.ambience = this.changeLoop(this.ambience, isNight(state.phase) ? 'night' : 'day', this.world, AMBIENCE_GAIN);
     if (state.status === 'running' && sim.walls().length > 0) this.blaze = this.changeLoop(this.blaze, 'blaze', this.world, BLAZE_GAIN);
@@ -242,7 +244,7 @@ export class Sound {
     }
     this.speakOf(state, events);
     for (const e of events) {
-      if (e.type === 'impact') this.play(e.flesh ? 'flesh' : 'ricochet', this.from(player, e));
+      if (e.type === 'impact') this.play(e.flesh ? 'flesh' : surfaceAt(e.x, e.z), this.from(player, e));
       else if (e.type === 'kill' && e.kind === 'boss') this.play('bossdeath', this.from(player, e, 40));
       else if (e.type === 'roar' || e.type === 'spat' || e.type === 'splash') this.play(e.type, this.from(player, e, e.type === 'roar' ? 60 : 24));
       else if (e.type === 'kill') this.play('fall', this.from(player, e), e.kind === 'tank' ? 0.6 : 1);

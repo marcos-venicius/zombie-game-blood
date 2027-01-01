@@ -297,7 +297,7 @@ function advance(now: number): void {
   view.sketch = drawing && cursor && { from: drawing.from ?? cursor, to: cursor };
   // Dead, the scene stays on the last step.
   view.render(sim, state, events, state.status === 'dead' ? 1 : accumulator / config.step, moving ? dt : 0);
-  if (moving) sound.update(sim, state, events, dt);
+  if (moving) sound.update(sim, state, events, dt, (x, z) => view.surfaceAt(x, z));
   if (!moving) return;
   hud.drawing(!!drawing);
   const aim = state.healing > 0 ? 'heal' : drawing ? 'light' : input.firing ? 'fire' : 'ready';

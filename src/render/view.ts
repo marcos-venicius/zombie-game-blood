@@ -8,7 +8,7 @@ import { HordeMesh } from './horde';
 import { AFTER_GHOST, createBombModel, createFuelModel, createMedkitModel, createMinigunItem, createMinigunModel, type Assets, type ItemModel } from './models';
 import { Particles } from './particles';
 import { Signal, throwPose } from './signal';
-import { StreetBuilder } from './street';
+import { StreetBuilder, type Surface } from './street';
 
 const CAMERA_OFFSET = new THREE.Vector3(0, 27, 12);
 /** The soldier walks freely around the center of the screen. The camera only moves when they leave this area, which is
@@ -165,6 +165,7 @@ export class View {
   private fall = 0;
   private fallYaw = 0;
   private blocks: Block[] = [];
+  private surfaces = new Map<Block, Surface>();
   private time = 0;
   /** Share of the full resolution in use, lowered when the computer can't keep up. */
   private quality = 1;
@@ -275,6 +276,7 @@ export class View {
     const street = this.street.build(state, blocks);
     this.arena = street.group;
     this.lamps = street.lamps;
+    this.surfaces = street.surfaces;
     this.scene.add(this.arena);
     this.flare.position.set(goal.x, 1.6, goal.z);
     this.flare.color.setHex(boss ? ACID : 0xff3b22);
@@ -677,6 +679,13 @@ export class View {
   private heightAt(x: number, z: number): number {
     const under = this.blocks.find((b) => Math.abs(x - b.x) < b.width / 2 && Math.abs(z - b.z) < b.depth / 2);
     return under?.height ?? 0;
+  }
+
+  /** What a bullet that stopped here hit. The edges of the street are barriers and buildings. */
+  surfaceAt(x: number, z: number): Surface {
+    // It stops right on the side of the obstacle.
+    for (const [b, surface] of this.surfaces) if (Math.abs(x - b.x) < b.width / 2 + 0.05 && Math.abs(z - b.z) < b.depth / 2 + 0.05) return surface;
+    return 'concrete';
   }
 
   /** Comes down at the end, over the red smoke. */

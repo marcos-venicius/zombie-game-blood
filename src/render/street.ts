@@ -18,9 +18,14 @@ const color = new THREE.Color();
 const UP = new THREE.Vector3(0, 1, 0);
 
 /** Where the street lamps shine, for the view to light the nearest ones at night. */
+/** What a bullet hits. */
+export type Surface = 'metal' | 'concrete';
+
 export interface Street {
   group: THREE.Group;
   lamps: THREE.Vector3[];
+  /** What each obstacle is made of. */
+  surfaces: Map<Block, Surface>;
 }
 
 /** A fixed sequence for each map, so the street looks the same whenever it is drawn. */
@@ -194,7 +199,7 @@ export class StreetBuilder {
 
     const props = Object.fromEntries(PROPS.map((k) => [k, new Batch(this.assets.props[k].geometry, this.materials[k])])) as Record<PropKind, Batch>;
     const barriers = new Batch(this.barrier, this.concrete);
-    for (const block of blocks) this.obstacle(block, props, barriers, random);
+    const surfaces = new Map(blocks.map((block) => [block, this.obstacle(block, props, barriers, random)]));
     // Barriers close the near end, where a building would hide the player.
     for (let x = -side + 1.5; x < side; x += 3) barriers.add(x, 0, end + 0.5, 0.9, 1.2, 2.9, Math.PI / 2);
     for (const batch of Object.values(props)) batch.addTo(group, true);
@@ -234,7 +239,7 @@ export class StreetBuilder {
     }
     posts.addTo(group, true);
     bulbs.addTo(group, false);
-    return { group, lamps };
+    return { group, lamps, surfaces };
   }
 
   /** Frees what build() made. The models and textures stay for the next map. */
@@ -301,8 +306,8 @@ export class StreetBuilder {
     group.add(wall, roof);
   }
 
-  /** Picks what stands on an obstacle's footprint by its size. See sim/map.blood. */
-  private obstacle(b: Block, props: Record<PropKind, Batch>, barriers: Batch, random: () => number): void {
+  /** Picks what stands on an obstacle's footprint by its size, and says what it is made of. See sim/map.blood. */
+  private obstacle(b: Block, props: Record<PropKind, Batch>, barriers: Batch, random: () => number): Surface {
     const turned = b.width > b.depth;
     const length = Math.max(b.width, b.depth);
     const thin = Math.min(b.width, b.depth);
@@ -319,13 +324,17 @@ export class StreetBuilder {
         color.setHSL([0.55, 0.02, 0.09, 0.33][Math.floor(random() * 4)], 0.35, 0.62 + random() * 0.2);
         props.container.add(x, 0, z, wide * 0.97, 2.7, length * (0.95 + random() * 0.05), quarter + flip, color);
       }
-    } else if (thin === 1) {
+      return 'metal';
+    }
+    if (thin === 1) {
       const count = Math.round(length / 2.6);
       for (let i = 0; i < count; i++) {
         const [x, z] = at(((i + 0.5) * length) / count - length / 2, 0);
         barriers.add(x, 0, z, 1, 1.25, (length / count) * 0.98, quarter);
       }
-    } else if (length >= 5) {
+      return 'concrete';
+    }
+    if (length >= 5) {
       const [kind, height]: [PropKind, number] = length === 5 ? ['sedan', 1.5] : length <= 7 ? ['van', 2.4] : ['bus', 2.7];
       if (length === 10) {
         // Two cars, bumper to bumper.
@@ -334,13 +343,15 @@ export class StreetBuilder {
           props.sedan.add(x, 0, z, 1.95, 1.5, 4.7, quarter + flip, this.carPaint(random));
         }
       } else props[kind].add(b.x, 0, b.z, 2.05, height, length, quarter + flip, kind === 'sedan' ? this.carPaint(random) : 0xffffff);
-    } else if (random() < 0.6) {
+      return 'metal';
+    }
+    if (random() < 0.6) {
       color.setHSL(0, 0, 0.75 + random() * 0.25);
       props.dumpster.add(b.x, 0, b.z, b.depth, 1.6, b.width, Math.PI / 2 + flip, color);
-    } else {
-      const rows = b.depth;
-      for (let i = 0; i < rows; i++) barriers.add(b.x, 0, b.z - b.depth / 2 + i + 0.5, 0.98, 1.2, b.width, Math.PI / 2);
+      return 'metal';
     }
+    for (let i = 0; i < b.depth; i++) barriers.add(b.x, 0, b.z - b.depth / 2 + i + 0.5, 0.98, 1.2, b.width, Math.PI / 2);
+    return 'concrete';
   }
 
   private carPaint(random: () => number): THREE.Color {

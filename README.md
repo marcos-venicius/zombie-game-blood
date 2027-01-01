@@ -99,6 +99,7 @@ Para mudar a versão do Blood, troque `BLOOD_VERSION` e `BLOOD_SHA256` nesse arq
   `acid.ts`, o ácido do chefão, `signal.ts`, o sinalizador da bomba, e `glow.ts`, as luzes no chão.
 - `src/render/street.ts`: a avenida, com chão, prédios, carros, contêineres, barreiras e mato.
 - `src/sound.ts`: os sons e a música, com o volume de cada um. Os arquivos ficam em `src/assets/sounds/`:
+  Cada tiro soa conforme o que acerta: `flesh`, `metal` ou `concrete`, três de cada.
   `menu.mp3`, `match.mp3` e `boss.mp3` são as músicas. As falas do soldado ficam na subpasta `fala/`, e a lista `LINES` diz
   quando cada uma toca. O jogador pode desligá-las em **Falas**, no menu e na pausa.
 - `src/ui.ts` e `src/style.css`: HUD, menus, a contagem de PR do fim da partida e a animação de subir de nível.
