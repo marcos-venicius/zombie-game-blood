@@ -10,6 +10,13 @@ const FILES = import.meta.glob<string>(['./assets/sounds/*.mp3', './assets/sound
 const SOUNDS = {
   shot: { files: ['shot1', 'shot2'], gain: 0.34, voices: 6, gap: 0.03 },
   heavy: { files: ['heavy'], gain: 0.42, voices: 8, gap: 0.03 },
+  // First person: recorded from beside the weapon, with the empty case falling now and then.
+  near: { files: ['near1', 'near2', 'near3'], gain: 0.42, voices: 9, gap: 0.03 },
+  nearheavy: { files: ['nearheavy'], gain: 0.4, voices: 10, gap: 0.03 },
+  casing: { files: ['casing'], gain: 0.13, voices: 4, gap: 0.2 },
+  // The feet of each zombie, on the street and on the ground of the cemetery.
+  tread: { files: ['tread1', 'tread2', 'tread3', 'tread4'], gain: 0.85, voices: 14, gap: 0 },
+  crunch: { files: ['crunch1', 'crunch2', 'crunch3', 'crunch4'], gain: 0.85, voices: 14, gap: 0 },
   landed: { files: ['landed'], gain: 0.7, voices: 1, gap: 1 },
   armed: { files: ['armed'], gain: 0.8, voices: 1, gap: 1 },
   broke: { files: ['broke'], gain: 0.9, voices: 1, gap: 1 },
@@ -106,6 +113,12 @@ const HEARING = 26;
 /** Meters walked per step. */
 const SOLDIER_STEP = 1.8;
 const TANK_STEP = 3.75;
+/** In first person the feet of the nearest zombies are heard, each from where they are: meters per step, how far and how many. */
+const TREAD: Partial<Record<ZombieKind, number>> = { common: 1.15, runner: 1.6, bloater: 0.95 };
+const TREAD_REACH = 20;
+const TREADS = 7;
+/** The music steps back in first person, so the ears can work. */
+const CALM = 0.5;
 
 const attacks = new WeakMap<AudioBuffer, number>();
 
@@ -118,6 +131,13 @@ function attackOf(buffer: AudioBuffer): number {
     attacks.set(buffer, at);
   }
   return at;
+}
+
+/** Where a sound comes from. In first person `way` is the direction from the eyes: x to the right, z ahead. */
+interface Spot {
+  pan: number;
+  gain: number;
+  way?: { x: number; z: number };
 }
 
 /** Repeats a recording by overlapping copies of it, so there is no gap or click where it starts over. */
@@ -170,6 +190,13 @@ export class Sound {
   private readonly world = this.context.createGain();
   private readonly musicBus = this.context.createGain();
   private readonly muffle = this.context.createBiquadFilter();
+  /** Where the soldier looks in first person, so each sound comes from its side. Null from above, where the sides are the screen's. */
+  facing: number | null = null;
+  private readonly calm = this.context.createGain();
+  /** How far each of the zombies being heard has gone since its last step, by id. */
+  private treads = new Map<number, number>();
+  private shots = 0;
+  private ground: 'tread' | 'crunch' = 'tread';
   private ambience: Loop | null = null;
   private music: Loop | null = null;
   /** Plays while a wall of fire burns. */
@@ -204,7 +231,7 @@ export class Sound {
     this.world.connect(this.master);
     this.muffle.type = 'lowpass';
     this.muffle.frequency.value = OPEN;
-    this.musicBus.connect(this.muffle).connect(this.limiter);
+    this.musicBus.connect(this.muffle).connect(this.calm).connect(this.limiter);
     this.setVolume(volume);
     this.setMusic(music);
     void this.load();
@@ -237,6 +264,7 @@ export class Sound {
   /** Chooses the music. The one playing fades away. */
   playMusic(track: Track): void {
     this.track = track;
+    if (track === 'menu') this.calm.gain.setTargetAtTime(1, this.context.currentTime, 0.5);
     this.keepLooping();
   }
 
@@ -255,12 +283,14 @@ export class Sound {
   /** Call once per frame while the match runs. */
   update(sim: Sim, state: State, events: SimEvent[], dt: number, surfaceAt: (x: number, z: number) => Surface): void {
     const { player } = state;
+    this.calm.gain.setTargetAtTime(this.facing === null ? 1 : CALM, this.context.currentTime, 0.5);
     this.ambience = this.changeLoop(this.ambience, isNight(state.phase) ? 'night' : 'day', this.world, AMBIENCE_GAIN);
     if (state.status === 'running' && sim.walls().length > 0) this.blaze = this.changeLoop(this.blaze, 'blaze', this.world, BLAZE_GAIN);
     else {
       this.blaze?.fadeOut();
       this.blaze = null;
     }
+    this.ground = sim.scene === 'cemetery' ? 'crunch' : 'tread';
     this.speakOf(state, events);
     for (const e of events) {
       if (e.type === 'impact') this.play(e.flesh ? 'flesh' : surfaceAt(e.x, e.z), this.from(player, e));
@@ -275,7 +305,7 @@ export class Sound {
       else if (e.type === 'kill' && e.kind === 'bloater') continue;
       else if (e.type === 'kill') this.play('fall', this.from(player, e), e.kind === 'tank' ? 0.6 : 1);
       else if (e.type === 'explosion') this.play('explosion', this.from(player, e, 40));
-      else if (e.type === 'shot') this.play(e.heavy ? 'heavy' : 'shot');
+      else if (e.type === 'shot') this.shoot(e.heavy);
       else this.play(e.type);
     }
 
@@ -306,6 +336,12 @@ export class Sound {
       this.play('step');
     }
     this.playZombies(sim.zombies(), player, dt);
+  }
+
+  private shoot(heavy: boolean): void {
+    if (this.facing === null) return this.play(heavy ? 'heavy' : 'shot');
+    this.play(heavy ? 'nearheavy' : 'near');
+    if (++this.shots % 4 === 0) this.play('casing', { pan: 0.5, gain: 1 }, 1, undefined, this.world, 0.4);
   }
 
   private playStatus(state: State, dt: number): void {
@@ -343,12 +379,38 @@ export class Sound {
         this.play('stomp', this.from(player, tank));
       }
     }
+    if (this.facing !== null) this.playTreads(near, player, dt);
     this.untilGroan -= dt;
     if (this.untilGroan > 0 || near.length === 0) return;
     // The larger the horde, the more often one of them groans.
     this.untilGroan = (0.5 + Math.random()) * Math.max(0.35, 2.4 / Math.sqrt(near.length));
     const one = near[Math.floor(Math.random() * near.length)];
     this.play(one.kind satisfies ZombieKind, this.from(player, one));
+  }
+
+  /** To know where each one is without seeing it. Who comes from behind is preferred, because the eyes take care of the others. */
+  private playTreads(near: Zombie[], player: Point, dt: number): void {
+    const walkers: { z: Zombie; stride: number; spot: Spot; far: number }[] = [];
+    for (const z of near) {
+      const stride = TREAD[z.kind];
+      const distance = Math.hypot(z.x - player.x, z.z - player.z);
+      if (!stride || distance > TREAD_REACH || z.risen < 1) continue;
+      const spot = this.from(player, z);
+      walkers.push({ z, stride, spot: { ...spot, gain: 1 / (1 + (distance / 5) ** 2) }, far: distance * (spot.way!.z < 0 ? 0.7 : 1) });
+    }
+    walkers.sort((a, b) => a.far - b.far);
+    const before = this.treads;
+    this.treads = new Map();
+    for (const { z, stride, spot } of walkers.slice(0, TREADS)) {
+      // Each one starts at its own point of the step, or they would march together.
+      let gone = before.get(z.id) ?? Math.random() * stride;
+      gone += (Math.hypot(z.x - z.prevX, z.z - z.prevZ) / this.config.step) * dt;
+      if (gone > stride) {
+        gone %= stride;
+        this.play(this.ground, spot, z.kind === 'runner' ? 1.15 : z.kind === 'bloater' ? 0.8 : 1);
+      }
+      this.treads.set(z.id, gone);
+    }
   }
 
   /** What the soldier has to say about what just happened. */
@@ -437,12 +499,17 @@ export class Sound {
   }
 
   /** Side and loudness of something at `at`, heard by the player. */
-  private from(player: Point, at: Point, reach = 16): { pan: number; gain: number } {
-    const distance = Math.hypot(at.x - player.x, at.z - player.z);
-    return { pan: Math.max(-0.8, Math.min(0.8, (at.x - player.x) / 18)), gain: 1 / (1 + (distance / reach) ** 2 * 2) };
+  private from(player: Point, at: Point, reach = 16): Spot {
+    const [dx, dz] = [at.x - player.x, at.z - player.z];
+    const distance = Math.hypot(dx, dz);
+    const gain = 1 / (1 + (distance / reach) ** 2 * 2);
+    if (this.facing === null) return { pan: Math.max(-0.8, Math.min(0.8, dx / 18)), gain };
+    const [sin, cos] = [Math.sin(this.facing), Math.cos(this.facing)];
+    const far = Math.max(0.5, distance);
+    return { pan: 0, gain, way: { x: (dz * sin - dx * cos) / far, z: (dx * sin + dz * cos) / far } };
   }
 
-  private play(name: Name, { pan, gain } = { pan: 0, gain: 1 }, rate = 1, seconds?: number, bus = this.world): void {
+  private play(name: Name, { pan, gain, way }: Spot = { pan: 0, gain: 1 }, rate = 1, seconds?: number, bus = this.world, wait = 0): void {
     const sound = SOUNDS[name];
     const voice = this.voices[name];
     const now = this.context.currentTime;
@@ -456,14 +523,36 @@ export class Sound {
     source.playbackRate.value = seconds ? buffer.duration / seconds : rate * (bus === this.world ? 0.94 + Math.random() * 0.12 : 1);
     const level = this.context.createGain();
     level.gain.value = sound.gain * gain;
-    const side = this.context.createStereoPanner();
-    side.pan.value = pan;
-    source.connect(level).connect(side).connect(bus);
+    source.connect(level);
+    const out = way ? this.around(level, way) : this.beside(level, pan);
+    out.connect(bus);
     source.onended = () => {
       voice.playing--;
-      side.disconnect();
+      out.disconnect();
     };
-    source.start(0, attackOf(buffer));
+    source.start(wait && now + wait, attackOf(buffer));
+  }
+
+  private beside(from: AudioNode, pan: number): AudioNode {
+    const side = this.context.createStereoPanner();
+    side.pan.value = pan;
+    return from.connect(side);
+  }
+
+  /** As each ear would hear it from there. What is behind loses its high notes, or it would sound like it was ahead. */
+  private around(from: AudioNode, way: { x: number; z: number }): AudioNode {
+    const head = this.context.createBiquadFilter();
+    head.type = 'lowpass';
+    head.frequency.value = way.z < 0 ? 3200 + (OPEN - 3200) * (1 + Math.max(-1, way.z)) ** 3 : OPEN;
+    const ears = this.context.createPanner();
+    ears.panningModel = 'HRTF';
+    // The distance is already in the gain.
+    ears.rolloffFactor = 0;
+    ears.positionX.value = way.x;
+    // A listener looks at -Z.
+    ears.positionZ.value = -way.z;
+    // Real ears hardly tell the side of a low sound. A little more difference than nature gives helps, above all without headphones.
+    return this.beside(from.connect(head).connect(ears), way.x * 0.55);
   }
 
   private keepLooping(): void {

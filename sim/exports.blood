@@ -77,7 +77,7 @@ pub fn game_card_offer(phase: u32, cards: u32, seed: u32, mut out: [f64]) -> u32
 }
 
 @export("game_step")
-pub fn game_step(game: u64, move_x: f64, move_z: f64, aim_x: f64, aim_z: f64, firing: u32, bomb: u32, bomb_x: f64, bomb_z: f64, heal: u32, light: u32, from_x: f64, from_z: f64, to_x: f64, to_z: f64, camera_x: f64, camera_z: f64) -> u32 {
+pub fn game_step(game: u64, move_x: f64, move_z: f64, aim_x: f64, aim_z: f64, firing: u32, bomb: u32, bomb_x: f64, bomb_z: f64, heal: u32, light: u32, from_x: f64, from_z: f64, to_x: f64, to_z: f64, camera_x: f64, camera_z: f64, eyes: u32) -> u32 {
     let input = Input {
         move_x
         move_z
@@ -87,6 +87,7 @@ pub fn game_step(game: u64, move_x: f64, move_z: f64, aim_x: f64, aim_z: f64, fi
         heal: heal != 0
         light: if light != 0 { .Some(Line { from: Point { x: from_x, z: from_z }, to: Point { x: to_x, z: to_z } }) } else { .None }
         camera: .Some(Point { x: camera_x, z: camera_z })
+        eyes: eyes != 0
     }
     with_sim(game, { mut s =>
         s.step(input)
@@ -142,6 +143,20 @@ pub fn game_blocks(game: u64, mut out: [f32]) -> u32 {
             at += 5
         }
         (at / 5).to_u32()
+    })
+}
+
+/// At most one row: who the aim is helped towards in first person.
+@export("game_aimed")
+pub fn game_aimed(game: u64, yaw: f64, last: u32, mut out: [f32]) -> u32 {
+    with_sim(game, { mut s =>
+        let .Some(i) = s.aimed_at(yaw, last) else { return 0 }
+        let z = s.zombies[i]
+        out[0] = z.id.to_f32()
+        out[1] = z.body.x.to_f32()
+        out[2] = z.body.z.to_f32()
+        out[3] = z.kind.index().to_f32()
+        1
     })
 }
 
@@ -449,10 +464,11 @@ pub fn root(flag: u32) -> u32 {
         let _ = game_restore(game, 1.0, 0.0, 0.0, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0, 0.0, 0)
         let _ = game_take_card(game, 0)
         let _ = game_card_offer(1, 0, 1, mut numbers)
-        let _ = game_step(game, 0.0, 0.0, 0.0, 0.0, 0, 0, 0.0, 0.0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        let _ = game_step(game, 0.0, 0.0, 0.0, 0.0, 0, 0, 0.0, 0.0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0)
         let _ = game_state(game, mut numbers)
         let _ = game_blocks(game, mut rows)
         let _ = game_zombies(game, mut rows)
+        let _ = game_aimed(game, 0.0, 0, mut rows)
         let _ = game_corpses(game, mut rows)
         let _ = game_bullets(game, mut rows)
         let _ = game_bombs(game, mut rows)

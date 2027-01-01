@@ -112,9 +112,14 @@ pub const MINIGUN_FARTHEST: f64 = 17.0
 pub const MINIGUN_WAITS: f64 = 20.0
 
 pub const BULLET_SPEED: f64 = 60.0
+/// Seen from the eyes, a bullet slow enough to follow looks like a ball.
+pub const BULLET_SPEED_EYES: f64 = 240.0
 pub const BULLET_RANGE: f64 = 45.0
 /// Half-angle, radians.
 pub const BULLET_SPREAD: f64 = 0.025
+/// Help with the aim in first person: how far off the target may be, in radians beyond its own width, and how far away.
+pub const AIM_CONE: f64 = 0.12
+pub const AIM_RANGE: f64 = 38.0
 /// Height the bullets travel at, and the plane the mouse aims on.
 pub const GUN_HEIGHT: f64 = 1.0
 
@@ -216,6 +221,9 @@ pub const MAX_ALIVE: u64 = 300
 pub const SCREEN_SIDE: f64 = 33.0
 pub const SCREEN_TOP: f64 = 22.0
 pub const SCREEN_BOTTOM: f64 = 15.0
+/// In first person, the cosine of how far to the side the eyes see, with some room to turn, and how high hides a zombie.
+pub const EYES_SIDE: f64 = 0.42
+pub const EYES_COVER: f64 = 2.4
 /// And never closer than this, even just below the screen.
 pub const MIN_SPAWN_DISTANCE: f64 = 20.0
 pub const ACCELERATION: f64 = 22.0

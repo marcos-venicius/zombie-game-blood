@@ -36,3 +36,12 @@ it('keeps the chosen place, and where the saved match is', () => {
   expect(loadSave({ pending: { phase: 3 } }).pending?.scene).toBe('street');
   expect(loadSave({ place: 'moon', pending: { phase: 3, scene: 'cemetery' } })).toMatchObject({ place: 'random', pending: { scene: 'cemetery' } });
 });
+
+it('keeps how the match is seen', () => {
+  expect(loadSave().sight).toBe('above');
+  writeSave(loadSave(), { sight: 'eyes' });
+  expect(loadSave().sight).toBe('eyes');
+  // Saved before there was a choice.
+  expect(loadSave({ pending: { phase: 3 } }).pending?.sight).toBe('above');
+  expect(loadSave({ sight: 'behind', pending: { phase: 3, sight: 'eyes' } })).toMatchObject({ sight: 'above', pending: { sight: 'eyes' } });
+});

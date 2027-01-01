@@ -1,6 +1,6 @@
 import type { BossKind, Card, CardName, Config, Item, Point, RankInfo, Settlement, State } from './sim';
 import type { Cue } from './sound';
-import type { Place, Save } from './storage';
+import type { Place, Save, Sight } from './storage';
 
 const EMBLEMS = import.meta.glob<string>('./assets/ui/*.webp', { eager: true, query: '?url', import: 'default' });
 
@@ -73,8 +73,27 @@ export class Hud {
   private fury = 0;
   private times = 1;
   private compactTimer = 0;
+  private firstPerson = false;
 
   constructor(private readonly config: Config) {}
+
+  /** Seen through the eyes of the soldier. */
+  set eyes(on: boolean) {
+    this.firstPerson = on;
+    $('hud').classList.toggle('eyes', on);
+    $('hint-how').textContent = on ? 'Segure o botão direito e arraste para o lado' : 'Segure o botão esquerdo e arraste';
+    $('hint-what').textContent = on ? 'para abrir o fogo à sua frente.' : 'para traçar o fogo.';
+  }
+
+  /** The notebook is open over it. */
+  targeting(on: boolean): void {
+    $('hud').classList.toggle('behind', on);
+  }
+
+  /** The bomb was called before it was ready. */
+  noBomb(): void {
+    replay($('bomb-slot'), 'denied');
+  }
 
   show(visible: boolean): void {
     $('hud').hidden = !visible;
@@ -220,8 +239,18 @@ export class Hud {
     const top = compact ? 40 : Math.max(120, h * 0.16);
     // Below the life of the boss, too.
     const margin = compact ? Math.max(64, h * 0.08) + ($('boss').hidden ? 0 : $('boss').getBoundingClientRect().bottom - 16) : Math.max(160, h * 0.21);
-    pointer.hidden = !wanted || (at.x > 40 && at.x < w - 40 && at.y > (radius ? 40 : top) && at.y < h - 40);
+    const inside = at.x > 40 && at.x < w - 40 && at.y > (radius ? 40 : top) && at.y < h - 40;
+    // From the eyes, what is ahead can be behind something: it is marked until it is near.
+    const marked = this.firstPerson && inside && distance(target, player) > radius + 7;
+    pointer.hidden = !wanted || (inside && !marked);
+    pointer.classList.toggle('marked', marked);
     if (pointer.hidden) return;
+    if (marked) {
+      this.set(`${id}-distance`, `${Math.round(distance(target, player) - radius)} m`);
+      pointer.style.transform = `translate(${at.x}px, ${at.y - h * 0.09}px) translate(-50%, -100%)`;
+      (pointer.firstElementChild as SVGElement).style.transform = 'rotate(90deg)';
+      return;
+    }
     const dx = at.x - w / 2;
     const dy = at.y - h / 2;
     const fit = Math.min((w / 2 - 60) / Math.abs(dx || 1), (h / 2 - margin) / Math.abs(dy || 1));
@@ -329,6 +358,15 @@ const LADDER = (current: RankInfo) =>
     (r, i) => `<figure class="${i === current.rank ? 'current' : i < current.rank ? 'done' : ''}"><img src="${EMBLEMS[`./assets/ui/${r.emblem}.webp`]}" alt=""><figcaption>${r.name}</figcaption></figure>`,
   ).join('')}</div>`;
 
+const keysOf = (sight: Sight) => `
+  <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>mover</dd>
+  <dt><kbd>Mouse</kbd></dt><dd>${sight === 'eyes' ? 'olhar e mirar' : 'mirar'}</dd>
+  <dt><kbd>Botão esquerdo</kbd></dt><dd>atirar</dd>
+  <dt><kbd>Botão direito</kbd></dt><dd>${sight === 'eyes' ? 'notebook da bomba: clique no mapa' : 'chamar a bomba'}</dd>
+  <dt><kbd>E</kbd></dt><dd>usar kit médico</dd>
+  <dt><kbd>F</kbd></dt><dd>parede de fogo: arraste com o botão ${sight === 'eyes' ? 'direito' : 'esquerdo'}</dd>
+  <dt><kbd>Esc</kbd></dt><dd>pausar</dd>`;
+
 /** Grows by one with each screen, so an animation knows when its screen is gone. */
 let screenId = 0;
 
@@ -364,6 +402,7 @@ window.addEventListener('keydown', (e) => {
 export interface Settings {
   volume: number;
   music: number;
+  turning: number;
   speech: boolean;
 }
 export type SetSetting = <Which extends keyof Settings>(which: Which, value: Settings[Which]) => void;
@@ -380,15 +419,22 @@ const placePicker = (chosen: Place) =>
     .map(([place, { name }]) => `<label class="${place}"><input type="radio" name="place" value="${place}" ${place === chosen ? 'checked' : ''}><span>${name}</span></label>`)
     .join('')}</fieldset>`;
 
-const settings = ({ volume, music, speech }: Settings) => {
+const SIGHTS: Record<Sight, string> = { above: 'De cima', eyes: 'Primeira pessoa' };
+
+const sightPicker = (chosen: Sight) =>
+  `<fieldset class="places sights"><legend>Como jogar</legend>${Object.entries(SIGHTS)
+    .map(([sight, name]) => `<label class="${sight}"><input type="radio" name="sight" value="${sight}" ${sight === chosen ? 'checked' : ''}><span>${name}</span></label>`)
+    .join('')}</fieldset>`;
+
+const settings = ({ volume, music, turning, speech }: Settings) => {
   const slider = (id: string, name: string, value: number) =>
     `<label>${name}<input id="${id}" type="range" min="0" max="1" step="0.05" value="${value}"></label>`;
-  return `<div class="volumes">${slider('volume', 'Efeitos', volume)}${slider('music', 'Música', music)}
+  return `<div class="volumes">${slider('volume', 'Efeitos', volume)}${slider('music', 'Música', music)}${slider('turning', 'Mouse', turning)}
     <label>Falas<input id="speech" type="checkbox" ${speech ? 'checked' : ''}></label></div>`;
 };
 
 function onSettings(change: SetSetting): void {
-  for (const which of ['volume', 'music'] as const) {
+  for (const which of ['volume', 'music', 'turning'] as const) {
     const input = $(which) as HTMLInputElement;
     input.addEventListener('input', () => change(which, input.valueAsNumber));
     if (which === 'volume') input.addEventListener('change', () => cue('click'));
@@ -557,10 +603,10 @@ export const Screens = {
   },
 
   /** `worth` is what ending the saved match now would do to the rank. */
-  menu(save: Save, rank: RankInfo, worth: { delta: number; rank: RankInfo } | null, interrupted: number | null, actions: { play: () => void; resume: () => void; quit: () => void; choosePlace: (place: Place) => void }, setSetting: SetSetting): void {
+  menu(save: Save, rank: RankInfo, worth: { delta: number; rank: RankInfo } | null, interrupted: number | null, actions: { play: () => void; resume: () => void; quit: () => void; choosePlace: (place: Place) => void; chooseSight: (sight: Sight) => void }, setSetting: SetSetting): void {
     const { entryCost } = rank;
     const match = save.pending;
-    const { play, resume, quit, choosePlace } = actions;
+    const { play, resume, quit, choosePlace, chooseSight } = actions;
     show(
       'title',
       `<h1>Zombie <br>Game</h1>
@@ -569,22 +615,14 @@ export const Screens = {
       ${
         match
           ? `<nav><button class="primary" id="resume">Continuar fase ${match.phase}</button><button id="quit">Encerrar partida</button></nav>
-      <p>Partida salva, ${PLACES[match.scene].where}: <b>${number.format(match.score)}</b> pontos e <b>${Math.ceil(match.hp)}</b> de vida.</p>
+      <p>Partida salva, ${PLACES[match.scene].where}${match.sight === 'eyes' ? ', em primeira pessoa' : ''}: <b>${number.format(match.score)}</b> pontos e <b>${Math.ceil(match.hp)}</b> de vida.</p>
       ${worth ? `<p class="note">Falta contar no ranking: encerrar agora ${worth.delta < 0 ? 'custa' : 'dá'} <b>${number.format(Math.abs(worth.delta))} PR</b> e ${worth.rank.level === rank.level ? 'mantém você em' : 'leva você para'} <b>${labelOf(worth.rank)}</b>.</p>` : ''}`
-          : `<nav><button class="primary" id="play">Jogar</button></nav>${placePicker(save.place)}`
+          : `<nav><button class="primary" id="play">Jogar</button></nav><div class="pickers">${sightPicker(save.sight)}${placePicker(save.place)}</div>`
       }
       <p>${entryCost ? `Cada partida no ${nameOf(rank)} custa ${entryCost} PR.` : 'No Bronze, as partidas não custam PR.'}
       ${save.bestPhase ? `<br>Recorde: ${number.format(save.bestScore)} pontos, fase ${save.bestPhase}.` : ''}</p>
       ${LADDER(rank)}
-      <dl class="keys">
-        <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>mover</dd>
-        <dt><kbd>Mouse</kbd></dt><dd>mirar</dd>
-        <dt><kbd>Botão esquerdo</kbd></dt><dd>atirar</dd>
-        <dt><kbd>Botão direito</kbd></dt><dd>chamar a bomba</dd>
-        <dt><kbd>E</kbd></dt><dd>usar kit médico</dd>
-        <dt><kbd>F</kbd></dt><dd>parede de fogo: arraste com o botão esquerdo</dd>
-        <dt><kbd>Esc</kbd></dt><dd>pausar</dd>
-      </dl>
+      <dl class="keys" id="keys">${keysOf(match?.sight ?? save.sight)}</dl>
       ${settings(save)}`,
       match ? { resume, quit } : { play },
     );
@@ -594,7 +632,10 @@ export const Screens = {
       el.parentElement!.addEventListener('pointerenter', () => cue('tick', 0.8, 0.4));
       el.addEventListener('change', () => {
         cue('click');
-        choosePlace(el.value as Place);
+        if (el.name === 'sight') {
+          chooseSight(el.value as Sight);
+          $('keys').innerHTML = keysOf(el.value as Sight);
+        } else choosePlace(el.value as Place);
       });
     });
   },

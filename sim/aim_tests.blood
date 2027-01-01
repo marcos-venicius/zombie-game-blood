@@ -1,0 +1,52 @@
+namespace zombie.aim_tests
+
+/// A match with one zombie standing `ahead` meters in front of a player who looks at -Z, and `side` meters to +X.
+fn facing(ahead: f64, side: f64) -> zombie.Sim {
+    let s = zombie.Sim.new(1, 5, zombie.Totals {})
+    s.zombies.clear()
+    s.map.blocks.clear()
+    for i in 0..s.map.cells.len() { s.map.cells[i] = 0 }
+    s.eyes = true
+    assert s.spawn(.Common)
+    let at = s.player.body.at()
+    s.zombies[0].body.x = at.x + side
+    s.zombies[0].body.z = at.z - ahead
+    s
+}
+
+const AHEAD: f64 = 3.141592653589793
+
+/// Fills the row of cells `ahead` meters in front of the player with an obstacle this deep.
+fn block(mut s: zombie.Sim, ahead: f64, deep: f64, height: f64) {
+    let at = s.player.body.at()
+    let row = s.map.cell_of(zombie.Point { x: at.x, z: at.z - ahead }) / s.map.cols
+    s.map.blocks.push(zombie.Block { x: 0.0, z: row.to_f64() + deep / 2.0 - s.map.half_z(), width: s.map.cols.to_f64(), depth: deep, height })
+    for r in row..(row + deep.to_i64()) { for c in 0..s.map.cols { s.map.cells[(r * s.map.cols + c).to_u64()] = 1 } }
+}
+
+test "the aim is helped only towards who is near the middle of the screen" {
+    assert facing(10.0, 0.0).aimed_at(AHEAD, 0) is .Some(_)
+    assert facing(10.0, 1.2).aimed_at(AHEAD, 0) is .Some(_)
+    assert facing(10.0, 4.0).aimed_at(AHEAD, 0) is .None
+    assert facing(-5.0, 0.0).aimed_at(AHEAD, 0) is .None
+    assert facing(zombie.AIM_RANGE + 2.0, 0.0).aimed_at(AHEAD, 0) is .None
+}
+
+test "the aim is never helped towards someone behind a container" {
+    let s = facing(12.0, 0.0)
+    block(mut s, 7.0, 3.0, 3.0)
+    assert s.aimed_at(AHEAD, 0) is .None
+}
+
+test "in first person the bullets go over a barrier, and from above they don't" {
+    for eyes in [true, false] {
+        let s = facing(12.0, 0.0)
+        block(mut s, 6.0, 1.0, 2.0)
+        s.eyes = eyes
+        let at = s.player.body.at()
+        s.bullets.push(zombie.Bullet { at, dx: 0.0, dz: -1.0 })
+        for _ in 0..30u64 { s.step(zombie.Input { aim: zombie.Point { x: at.x, z: at.z - 9.0 }, eyes }) }
+        let hit = s.zombies.len() == 0 || s.zombies[0].hp < zombie.Kind.Common.spec().hp
+        assert hit == eyes
+    }
+}

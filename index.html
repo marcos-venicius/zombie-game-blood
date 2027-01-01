@@ -54,9 +54,20 @@
       <div id="gun-pointer" class="pointer"><svg viewBox="0 0 24 24" width="36"><path d="M3 4l19 8-19 8 5-8z" /></svg><b id="gun-pointer-distance"></b></div>
       <div id="healing" class="gauge"><i></i></div>
       <div id="gun-wear" class="gauge"><i></i></div>
-      <div id="hint" hidden><b>Segure o botão esquerdo e arraste</b> para traçar o fogo. <kbd>F</kbd>cancela</div>
+      <div id="crosshair"></div>
+      <div id="hint" hidden><b id="hint-how"></b> <span id="hint-what"></span> <kbd>F</kbd>cancela</div>
       <div id="pops"></div>
       <div id="banner"></div>
+    </div>
+
+    <div id="notebook" hidden>
+      <div class="laptop">
+        <div class="display">
+          <canvas id="strike-map"></canvas>
+          <header><b>Onde a bomba cai?</b><span>Clique no mapa</span></header>
+          <footer><span><kbd>Q</kbd>fecha e guarda a bomba</span><div class="bar"><i id="strike-bar"></i></div><b id="strike-left">6</b></footer>
+        </div>
+      </div>
     </div>
 
     <main id="screen"></main>

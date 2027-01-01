@@ -20,12 +20,13 @@ interface Exports {
   game_step(
     game: bigint, moveX: number, moveZ: number, aimX: number, aimZ: number,
     firing: number, bomb: number, bombX: number, bombZ: number, heal: number,
-    light: number, fromX: number, fromZ: number, toX: number, toZ: number, cameraX: number, cameraZ: number,
+    light: number, fromX: number, fromZ: number, toX: number, toZ: number, cameraX: number, cameraZ: number, eyes: number,
   ): number;
   game_free(game: bigint): number;
   game_state(game: bigint, out: number, length: number): number;
   game_blocks(game: bigint, out: number, length: number): number;
   game_zombies(game: bigint, out: number, length: number): number;
+  game_aimed(game: bigint, yaw: number, last: number, out: number, length: number): number;
   game_corpses(game: bigint, out: number, length: number): number;
   game_bullets(game: bigint, out: number, length: number): number;
   game_bombs(game: bigint, out: number, length: number): number;
@@ -84,6 +85,8 @@ export interface SimInput {
   light: Line | null;
   /** Ground point at the center of the screen, so no zombie appears in sight. */
   camera: { x: number; z: number };
+  /** Seen through the eyes of the soldier: they appear behind them instead. */
+  eyes: boolean;
 }
 
 /** What a match keeps when the page closes. */
@@ -144,6 +147,12 @@ export interface Zombie extends Point {
   burning: number;
   /** How far out of its grave it has climbed, from 0 to 1. The ones that walk have 1. */
   risen: number;
+}
+
+/** Who the aim is helped towards in first person. */
+export interface Aimed extends Point {
+  kind: ZombieKind;
+  id: number;
 }
 
 export interface Corpse extends Point {
@@ -371,7 +380,7 @@ export async function loadRules(wasm: BufferSource) {
       step(i: SimInput): void {
         const { x, z } = i.bomb ?? { x: 0, z: 0 };
         const { from, to } = i.light ?? { from: { x: 0, z: 0 }, to: { x: 0, z: 0 } };
-        e.game_step(game, i.moveX, i.moveZ, i.aimX, i.aimZ, i.firing ? 1 : 0, i.bomb ? 1 : 0, x, z, i.heal ? 1 : 0, i.light ? 1 : 0, from.x, from.z, to.x, to.z, i.camera.x, i.camera.z);
+        e.game_step(game, i.moveX, i.moveZ, i.aimX, i.aimZ, i.firing ? 1 : 0, i.bomb ? 1 : 0, x, z, i.heal ? 1 : 0, i.light ? 1 : 0, from.x, from.z, to.x, to.z, i.camera.x, i.camera.z, i.eyes ? 1 : 0);
       },
       takeCard(card: CardName): void {
         e.game_take_card(game, CARDS.indexOf(card));
@@ -385,6 +394,8 @@ export async function loadRules(wasm: BufferSource) {
       blocks: () =>
         list<Block>(e.game_blocks, 5, (v, a) => ({ x: v[a], z: v[a + 1], width: v[a + 2], depth: v[a + 3], height: v[a + 4] })),
       graves: () => list<Grave>(e.game_graves, 4, (v, a) => ({ x: v[a], z: v[a + 1], dx: v[a + 2], dz: v[a + 3] })),
+      aimed: (yaw: number, last: number) =>
+        list<Aimed>((game, out, size) => e.game_aimed(game, yaw, last, out, size), 4, (v, a) => ({ id: v[a], x: v[a + 1], z: v[a + 2], kind: KINDS[v[a + 3]] }))[0] ?? null,
       zombies: () =>
         list<Zombie>(e.game_zombies, 11, (v, a) => ({
           kind: KINDS[v[a]], x: v[a + 1], z: v[a + 2], prevX: v[a + 3], prevZ: v[a + 4],

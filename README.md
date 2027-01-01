@@ -17,7 +17,7 @@ Para computador, com teclado e mouse.
 ## O jogo
 
 Você é o último soldado de uma cidade abandonada. Antes de cada partida, escolhe onde lutar: na **avenida**, no **cemitério** ou no
-**aleatório**, que sorteia um dos dois. Em cada fase há um **X** no mapa: chegue até ele e segure a posição
+**aleatório**, que sorteia um dos dois, e como jogar: **de cima** ou em **primeira pessoa**. Em cada fase há um **X** no mapa: chegue até ele e segure a posição
 enquanto a horda vem de todos os lados. Conquistou a zona, a próxima fase começa, maior e mais difícil.
 A cada cinco fases não há X: há um **chefão**, e só se passa matando ele.
 
@@ -43,6 +43,16 @@ A cada cinco fases não há X: há um **chefão**, e só se passa matando ele.
 | <kbd>E</kbd> | usar kit médico |
 | <kbd>F</kbd> | parede de fogo (segure o botão esquerdo, arraste e solte) |
 | <kbd>Esc</kbd> | pausar |
+
+Em **primeira pessoa**, o mouse vira o olhar (a velocidade fica em **Mouse**, no menu e na pausa), e mudam dois comandos:
+
+- **Bomba:** o botão direito abre um notebook e o jogo para. Você tem 6 segundos para clicar no mapa onde ela cai.
+  Fechar com <kbd>Q</kbd> ou deixar o tempo acabar não gasta a bomba.
+- **Parede de fogo:** <kbd>F</kbd> prepara. Segure o botão direito e arraste para o lado para escolher só a largura: ao soltar,
+  ela acende 5 metros à sua frente.
+- **Mira:** enquanto você atira, ela vai suavemente até o zumbi mais perto do centro da tela, nunca até um que esteja atrás de algo alto.
+- **Tiros:** passam por cima de barreiras, lápides, muretas e túmulos.
+- **Passos:** os dos zumbis mais próximos soam de onde eles estão. Com fones, dá para saber quem vem por trás.
 
 - **Kits médicos** aparecem flutuando pelo mapa, e dá para guardar até três. Enquanto usa um, você anda, mas não atira.
 - **Bomba:** o soldado arremessa um sinalizador, que solta luz e fumaça vermelhas, e a bomba cai ali 1,5 segundo depois do
@@ -111,24 +121,28 @@ Para mudar a versão do Blood, troque `BLOOD_VERSION` e `BLOOD_SHA256` nesse arq
 - `sim/config.blood`: todos os números de balanceamento.
 - `sim/rank.blood`: ranks, custos e ganhos de PR.
 - `sim/sim.blood`: regras da partida. `crowd.blood` é a colisão da horda, `corpse.blood` a queda dos corpos,
-  `medkit_tests.blood`, `minigun_tests.blood`, `fire_tests.blood`, `boss_tests.blood`, `bosses_tests.blood` e os outros `*_tests.blood` são os testes, `map.blood` a geração dos mapas e `flow.blood` o caminho até o jogador.
+  `medkit_tests.blood`, `minigun_tests.blood`, `fire_tests.blood`, `boss_tests.blood`, `bosses_tests.blood`, `aim_tests.blood` e os outros `*_tests.blood` são os testes, `map.blood` a geração dos mapas e `flow.blood` o caminho até o jogador.
 - `sim/exports.blood` e `src/sim.ts`: a ponte. As colunas de um lado precisam bater com as do outro.
 - `src/assets/`: modelos 3D (GLB) e texturas. Para trocar um modelo, substitua o arquivo mantendo o nome.
   O soldado e os zumbis precisam trazer uma animação de andar. O jogo ajusta o tamanho sozinho.
+  `fp-rifle`, `fp-minigun` e `fp-fist` só aparecem em primeira pessoa: as duas armas e a mão com luva, que serve para os dois lados.
+  A pose de cada um fica em `POSE`, em `src/render/hands.ts`.
 - `src/render/models.ts`: carrega e prepara os modelos. `horde.ts` anima a horda na placa de vídeo, `flames.ts` desenha o fogo,
-  `acid.ts`, o ácido, `boss.ts`, os golpes da Investida e do Invocador, `portals.ts`, os portais nos prédios, `graves.ts`, as covas que se abrem, `climb.ts`, a escalada dos zumbis para fora delas, `signal.ts`, o sinalizador da bomba, e `glow.ts`, as luzes no chão.
+  `acid.ts`, o ácido, `boss.ts`, os golpes da Investida e do Invocador, `portals.ts`, os portais nos prédios, `graves.ts`, as covas que se abrem, `climb.ts`, a escalada dos zumbis para fora delas, `signal.ts`, o sinalizador da bomba, `glow.ts`, as luzes no chão, `spray.ts`, o X pichado, que se enche de tinta enquanto você segura a posição, e `hands.ts`, os braços e a arma na tela em primeira pessoa.
 - `src/render/street.ts`: a avenida, com chão, prédios, carros, contêineres, barreiras e mato. `cemetery.ts`: o cemitério, com lápides,
   mausoléus, árvores, muros, caminhos e neblina. `scenery.ts` tem o que os dois usam.
 - `src/sound.ts`: os sons e a música, com o volume de cada um. Os arquivos ficam em `src/assets/sounds/`:
+  `near1`, `near2`, `near3` e `nearheavy` são os tiros em primeira pessoa, e `tread` e `crunch`, os passos dos zumbis na rua e na terra.
   Cada tiro soa conforme o que acerta: `flesh`, `metal` ou `concrete`, três de cada.
   `menu.mp3`, `match.mp3` e `boss.mp3` são as músicas. As falas do soldado ficam na subpasta `fala/`, e a lista `LINES` diz
   quando cada uma toca. As dos chefões ficam em `chefao/`. O jogador pode desligá-las em **Falas**, no menu e na pausa.
 - `src/ui.ts` e `src/style.css`: HUD, menus, a contagem de PR do fim da partida e a animação de subir de nível.
   Os emblemas dos ranks, a arte do menu, as miniaturas dos cenários e a chapa de metal ficam em `src/assets/ui/`, e os cursores do mouse em
   `src/assets/cursors/`. Um cursor maior que 32 px some perto das bordas da janela no Chrome.
-- `src/storage.ts`: o progresso salvo no `localStorage`: PR, recorde, volumes, o cenário escolhido e a partida em andamento, que continua do
+- `src/input.ts`: teclado e mouse, que a primeira pessoa prende na página. `notebook.ts`: o notebook da bomba.
+- `src/storage.ts`: o progresso salvo no `localStorage`: PR, recorde, volumes, o cenário e o modo escolhidos e a partida em andamento, que continua do
   começo da fase, no mesmo mapa.
-- `src/render/view.ts`: câmera (a área em que o soldado anda sem ela se mexer, `FREE_*`, os tremores e a aproximação na morte), efeitos e a luz de dia e de noite (`LIGHTS`). `isNight`, em
+- `src/render/view.ts`: câmera (a área em que o soldado anda sem ela se mexer, `FREE_*`, os tremores e a aproximação na morte), efeitos, os olhos do soldado em primeira pessoa (`look`) e a luz de dia e de noite (`LIGHTS`). `isNight`, em
   `src/phase.ts`, escolhe as fases noturnas.
 
 No modo de desenvolvimento, `__game.jump(12)` no console pula para a fase 12 durante uma partida.

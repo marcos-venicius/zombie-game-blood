@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { KINDS, isBoss, type SceneName, type Block, type Bomb, type Config, type Item, type Line, type Sim, type SimEvent, type State, type ZombieKind } from '../sim';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { KINDS, isBoss, type SceneName, type Block, type Bomb, type Bullet, type Config, type Item, type Line, type Sim, type SimEvent, type State, type ZombieKind } from '../sim';
 import { isNight } from '../phase';
 import { ACID, Acid } from './acid';
 import { Flames } from './flames';
@@ -10,9 +11,11 @@ import { AFTER_GHOST, createBombModel, createFuelModel, createMedkitModel, creat
 import { Particles } from './particles';
 import { CemeteryBuilder } from './cemetery';
 import { Graves } from './graves';
+import { Hands } from './hands';
 import { Portals } from './portals';
 import { dispose, type Surface } from './scenery';
 import { Signal, throwPose } from './signal';
+import { createSpray } from './spray';
 import { StreetBuilder } from './street';
 
 const CAMERA_OFFSET = new THREE.Vector3(0, 27, 12);
@@ -29,6 +32,16 @@ const FALL_SECONDS = 0.55;
 /** Who asks the system for less motion gets a fainter shake. */
 const SHAKE = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0.25 : 1;
 const MAX_BULLETS = 64;
+const FORWARD = new THREE.Vector3(0, 0, 1);
+/** The camera from above, and the one in the eyes of the soldier, with how high they are. */
+const LENS = { above: { fov: 50, near: 1 }, eyes: { fov: 70, near: 0.08 } };
+export const EYES = 1.64;
+/** Where the bullets seem to come from in first person, below the eyes. */
+const BARREL = 1.38;
+/** How far to the right of the eyes the barrel is, how far ahead a bullet meets the aim, and how long the light behind it is. */
+const BARREL_SIDE = 0.2;
+const MEETS = 12;
+const TRAIL = 5;
 
 const matrix = new THREE.Matrix4();
 const position = new THREE.Vector3();
@@ -42,7 +55,7 @@ const tint = (id: number, brightness: number) =>
   color.setRGB(0.84 + ((id * 7) % 11) * 0.03, 0.84 + ((id * 5) % 13) * 0.025, 0.82 + ((id * 3) % 7) * 0.04).multiplyScalar(brightness);
 
 /** What the blood, the bombs and the marks on the ground look like. */
-const PALETTE = { zone: 0xd8432b, blood: 0x5e1512, sparks: 0xffd9a0, bullet: 0xffe2a0, heavyBullet: 0xff9a3c, brass: 0xd8a441, fire: 0xff7a1f };
+const PALETTE = { blood: 0x5e1512, sparks: 0xffd9a0, bullet: 0xffe2a0, heavyBullet: 0xff9a3c, brass: 0xd8a441, fire: 0xff7a1f };
 
 const LIGHTS = {
   day: { sky: 0xdfe7ee, ground: 0x8d8271, ambient: 1.75, sun: 0xfff0d6, sunPower: 2.9, outside: 0x55524c, exposure: 1.25 },
@@ -118,6 +131,22 @@ function puffTexture(): THREE.Texture {
   return new THREE.CanvasTexture(canvas);
 }
 
+/** Dark at the tail, hot at the head, and soft at the sides. */
+function trailTexture(): THREE.Texture {
+  const canvas = document.createElement('canvas');
+  [canvas.width, canvas.height] = [32, 128];
+  const c = canvas.getContext('2d')!;
+  const image = c.createImageData(32, 128);
+  for (let y = 0; y < 128; y++)
+    for (let x = 0; x < 32; x++) {
+      const along = 1 - y / 127;
+      const light = Math.max(0, 1 - Math.abs(x - 15.5) / 15.5) ** 2 * (along < 0.93 ? (along / 0.93) ** 2.4 : (1 - along) / 0.07);
+      image.data.set([255, 255, 255, light * 255], (y * 32 + x) * 4);
+    }
+  c.putImageData(image, 0, 0);
+  return new THREE.CanvasTexture(canvas);
+}
+
 /** Draws the simulation. Reads it, never changes it. */
 export class View {
   readonly renderer: THREE.WebGLRenderer;
@@ -144,6 +173,8 @@ export class View {
   private readonly poses: { bone: THREE.Object3D; pose: THREE.Quaternion }[];
   private readonly hordes = {} as Record<ZombieKind, HordeMesh>;
   private readonly bullets: THREE.InstancedMesh;
+  /** What is seen of a bullet from the eyes: a thin line of light, gone before one can follow it. */
+  private readonly trails: THREE.InstancedMesh;
   private readonly bomb = createBombModel();
   private readonly medkits: ItemModel[] = [];
   private readonly minigunItem: ItemModel[] = [];
@@ -169,13 +200,17 @@ export class View {
   private readonly graves: Graves;
   private readonly bossMoves: BossMoves;
   private readonly flash = new THREE.PointLight(0xffc766, 0, 9);
-  private readonly zoneFill: THREE.Mesh;
-  private readonly zone = new THREE.Group();
+  private readonly spray: ReturnType<typeof createSpray>;
+  private readonly zone: THREE.Mesh;
   private arena = new THREE.Group();
   private readonly raycaster = new THREE.Raycaster();
   private readonly plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   /** Ground point at the center of the screen. */
   readonly focus = new THREE.Vector3();
+  /** In first person, where the eyes look. At 0 the yaw is +Z, like in the rules. Null from above. */
+  look: { yaw: number; pitch: number } | null = null;
+  private readonly looked = { yaw: 0, pitch: 0 };
+  private readonly hands: Hands;
   private readonly frustum = new THREE.Frustum();
   private readonly bubble = new THREE.Sphere(new THREE.Vector3(), MARGIN);
   /** How far the camera is thrown around, in meters. */
@@ -226,19 +261,18 @@ export class View {
     );
     this.bullets.frustumCulled = false;
     this.scene.add(this.bullets);
+    // Two crossed sheets one meter long, from the tail at 0 to the head at 1.
+    const sheet = new THREE.PlaneGeometry(1, 1).rotateX(Math.PI / 2).translate(0, 0, 0.5);
+    this.trails = new THREE.InstancedMesh(
+      mergeGeometries([sheet, sheet.clone().rotateZ(Math.PI / 2)]),
+      new THREE.MeshBasicMaterial({ map: trailTexture(), color: 0xffd2a0, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide }),
+      MAX_BULLETS,
+    );
+    this.trails.frustumCulled = false;
+    this.scene.add(this.trails);
 
-    const paint = (opacity: number) =>
-      new THREE.MeshBasicMaterial({ color: PALETTE.zone, transparent: true, opacity, depthWrite: false });
-    const zoneRadius = config.zoneRadius;
-    const flat = (geometry: THREE.BufferGeometry, opacity: number, y: number) => {
-      const mesh = new THREE.Mesh(geometry.rotateX(-Math.PI / 2), paint(opacity));
-      mesh.position.y = y;
-      this.zone.add(mesh);
-      return mesh;
-    };
-    flat(new THREE.RingGeometry(zoneRadius - 0.25, zoneRadius, 64), 1, 0.03);
-    this.zoneFill = flat(new THREE.CircleGeometry(zoneRadius - 0.25, 64), 0.35, 0.02);
-    for (const angle of [Math.PI / 4, -Math.PI / 4]) flat(new THREE.PlaneGeometry(0.8, 4.6).rotateZ(angle), 1, 0.04);
+    this.spray = createSpray(assets.spray, config.zoneRadius);
+    this.zone = this.spray.mesh;
     this.scene.add(this.zone);
 
     this.scene.add(this.lamp);
@@ -250,6 +284,7 @@ export class View {
     assets.soldier.root.add(this.minigun.root);
     const { hips, spine, leftArm, leftForearm } = assets.soldier;
     this.poses = [hips, spine, leftArm, leftForearm].map((bone) => ({ bone, pose: bone.quaternion.clone() }));
+    this.hands = new Hands(assets, this.puff, this.renderer);
     this.resize();
   }
 
@@ -259,6 +294,7 @@ export class View {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.hands.resize(w / h);
   }
 
   /** Every second, gives up some sharpness if more than a third of the frames came late. */
@@ -279,7 +315,7 @@ export class View {
   }
 
   /** Builds the arena of a new phase. */
-  load(sim: Sim, state: State): void {
+  load(sim: Sim, state: State, eyes: boolean): void {
     this.scene.remove(this.arena);
     dispose(this.arena);
     this.scenery = sim.scene;
@@ -308,12 +344,21 @@ export class View {
     this.surfaces = surfaces;
     this.graves.reset(graves, mounds ?? null);
     this.scene.add(this.arena);
-    this.flare.position.set(goal.x, 1.6, goal.z);
+    // Too low, and the paint right under it would burn white.
+    this.flare.position.set(goal.x, boss ? 1.6 : 3.2, goal.z);
     this.flare.color.setHex(boss ? BOSS_LIGHT : 0xff3b22);
-    this.zone.position.set(goal.x, 0, goal.z);
+    this.zone.position.set(goal.x, this.zone.position.y, goal.z);
     this.zone.visible = !boss;
     this.focus.set(player.x, 0, player.z);
     this.closeUp = this.shake = this.fall = 0;
+    this.look = eyes ? { yaw: player.yaw, pitch: 0 } : null;
+    Object.assign(this.looked, this.look);
+    Object.assign(this.camera, eyes ? LENS.eyes : LENS.above);
+    this.camera.updateProjectionMatrix();
+    this.hands.reset();
+    this.hands.light(this.sky, this.sun, this.night);
+    // Nobody is close to the light from above. The eyes are, and so are the faces in front of them.
+    Object.assign(this.torch, eyes ? { intensity: 34, distance: 46, decay: 1 } : { intensity: 110, distance: 26, decay: 1.6 });
     this.sinceStart = 0;
     this.signal.reset();
     this.blocks = blocks;
@@ -332,8 +377,17 @@ export class View {
 
   /** Screen position of a point on the ground, in pixels. */
   project(x: number, z: number): { x: number; y: number } {
-    position.set(x, 0, z).project(this.camera);
-    return { x: ((position.x + 1) / 2) * window.innerWidth, y: ((1 - position.y) / 2) * window.innerHeight };
+    const { innerWidth: w, innerHeight: h } = window;
+    if (this.look && this.closeUp === 0) {
+      position.set(x, 1, z);
+      // Under the eyes: what is over the soldier from above goes to the lower part of the screen.
+      if (Math.hypot(x - this.camera.position.x, z - this.camera.position.z) < 0.6) return { x: w / 2, y: h * 0.74 };
+      position.applyMatrix4(this.camera.matrixWorldInverse);
+      // Behind, a projection would show it in front.
+      if (position.z > -0.5) return { x: w / 2 + (position.x < 0 ? -2 : 2) * w, y: h / 2 };
+      position.applyMatrix4(this.camera.projectionMatrix);
+    } else position.set(x, 0, z).project(this.camera);
+    return { x: ((position.x + 1) / 2) * w, y: ((1 - position.y) / 2) * h };
   }
 
   /** `alpha` is how far the frame is between the last two simulation steps; `dt` is 0 while paused. */
@@ -352,6 +406,13 @@ export class View {
     const pz = lerp(player.prevZ, player.z, alpha);
     const [bomb] = sim.bombs();
     this.drawSoldier(state, px, pz, dt, this.signal.age(bomb));
+    // Alive, they are behind the eyes. Dead, the camera leaves the body.
+    const inside = this.look !== null && !dead;
+    if (this.look) {
+      this.assets.soldier.root.visible = dead;
+      this.lamp.visible = false;
+      this.leftHand.set(px - Math.sin(this.look.yaw) * -0.4 + Math.cos(this.look.yaw) * 0.35, 1.35, pz + Math.cos(this.look.yaw) * 0.4 - Math.sin(this.look.yaw) * 0.35);
+    } else this.assets.soldier.root.visible = true;
     this.drawBullets(sim, state.minigun > 0);
     this.drawBomb(bomb);
     this.signal.draw(bomb, bomb ? this.heightAt(bomb.x, bomb.z) : 0, this.leftHand, this.night, this.time, sceneDt);
@@ -373,13 +434,14 @@ export class View {
     this.particles.update(sceneDt);
     this.flash.intensity *= Math.exp(-fireDt * (this.flash.intensity > 60 ? 9 : 30));
 
-    this.zoneFill.scale.setScalar(Math.max(0.001, state.held / state.holdSeconds));
+    this.spray.held.value = state.held / state.holdSeconds;
 
     this.follow(dead, px, pz, dt);
     this.shake *= Math.exp(-dt * 5);
     if (dead) this.closeUp = Math.min(1, this.closeUp + dt / DEATH_SECONDS);
     this.camera.position.copy(this.focus).add(position.lerpVectors(CAMERA_OFFSET, DEATH_OFFSET, THREE.MathUtils.smootherstep(this.closeUp, 0, 1)));
     this.camera.lookAt(this.focus);
+    if (this.look) this.seeThroughEyes(px, pz);
     this.shakeCamera();
     this.camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(matrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
@@ -390,15 +452,42 @@ export class View {
 
     if (this.night) {
       if (state.boss) this.flare.position.set(state.boss.x, 4.6, state.boss.z);
-      this.moveLights(player.yaw, px, pz);
+      this.moveLights(this.look?.yaw ?? player.yaw, px, pz);
     }
 
     this.renderer.render(this.scene, this.camera);
+    if (!inside || !this.look) return;
+    const turned = { x: this.look.yaw - this.looked.yaw, y: this.look.pitch - this.looked.pitch };
+    Object.assign(this.looked, this.look);
+    const age = this.signal.age(bomb);
+    const moving = Math.hypot(player.x - player.prevX, player.z - player.prevZ) > 0.01;
+    this.hands.draw(state.minigun > 0, this.walked, moving, turned, state.healing > 0 || age < 0.5, sceneDt);
+    this.renderer.autoClear = false;
+    this.renderer.clearDepth();
+    this.renderer.render(this.hands.scene, this.hands.camera);
+    this.renderer.autoClear = true;
+  }
+
+  /** Puts the camera in the eyes, or on its way out of them when the soldier dies. */
+  private seeThroughEyes(x: number, z: number): void {
+    const { yaw, pitch } = this.look!;
+    const { camera } = this;
+    const out = THREE.MathUtils.smootherstep(this.closeUp, 0, 1);
+    const step = Math.abs(Math.sin(this.walked * Math.PI * 2)) * 0.03;
+    camera.position.lerp(boneAt.set(x, EYES - step, z), 1 - out);
+    rotation.setFromEuler(euler.set(pitch, yaw + Math.PI, 0, 'YXZ'));
+    euler.order = 'XYZ';
+    camera.quaternion.slerp(rotation, 1 - out);
+    if (out === 0) camera.rotateX(this.hands.recoil);
   }
 
   private follow(dead: boolean, x: number, z: number, dt: number): void {
     const { focus, camera } = this;
     const target = position.copy(focus);
+    if (this.look && !dead) {
+      focus.set(x, 0, z);
+      return;
+    }
     if (dead) {
       // The dead soldier lies behind the spot where they stood.
       target.set(x - Math.sin(this.fallYaw) * 0.9, 0, z - Math.cos(this.fallYaw) * 0.9);
@@ -415,6 +504,13 @@ export class View {
     // Closer, the same movement looks larger.
     const force = this.shake * SHAKE * (1 - 0.6 * this.closeUp);
     const t = this.time * 60;
+    if (this.look && this.closeUp === 0) {
+      // Turns the head instead of moving it, which could put it inside a wall.
+      this.camera.rotateX(force * (Math.sin(t * 0.9) + Math.sin(t * 0.53 + 1)) * 0.011);
+      this.camera.rotateY(force * (Math.sin(t * 0.77 + 2) + Math.sin(t * 0.61)) * 0.011);
+      this.camera.rotateZ(force * Math.sin(t * 0.47 + 4) * 0.022);
+      return;
+    }
     this.camera.position.x += force * (Math.sin(t * 0.9) + Math.sin(t * 0.53 + 1)) * 0.5;
     this.camera.position.z += force * (Math.sin(t * 0.77 + 2) + Math.sin(t * 0.61)) * 0.5;
     this.camera.rotateZ(force * Math.sin(t * 0.47 + 4) * 0.022);
@@ -424,6 +520,11 @@ export class View {
     // Ahead of the rifle, so it doesn't burn the soldier.
     this.torch.position.set(x + Math.sin(yaw), 1.7, z + Math.cos(yaw));
     this.torch.target.position.set(x + Math.sin(yaw) * 10, 0, z + Math.cos(yaw) * 10);
+    if (this.look && this.fall === 0) {
+      // Held beside the head, and follows it up and down. With the body in sight, it would burn it.
+      this.torch.position.set(x, 1.5, z);
+      this.torch.target.position.y = 1.5 + Math.tan(this.look.pitch) * 10;
+    }
     this.torch.target.updateMatrixWorld();
     this.flare.intensity = 80 + Math.sin(this.time * 23) * 8 + Math.sin(this.time * 37) * 8;
     const far = (l: THREE.Vector3) => (l.x - this.focus.x) ** 2 + (l.z - this.focus.z) ** 2;
@@ -517,11 +618,12 @@ export class View {
     for (const e of events) {
       switch (e.type) {
         case 'shot':
+          this.hands.shoot(e.heavy);
           if (e.heavy) {
             this.spin = 9;
-            this.shake = Math.max(this.shake, 0.16);
-            // An empty case, thrown to the right of the soldier.
-            this.particles.burst(1, e.x - e.dz * 0.4, 1.2, e.z + e.dx * 0.4, PALETTE.brass, { speed: 2.5, up: 4, size: 0.12, life: 0.7, gravity: 14 });
+            this.shake = Math.max(this.shake, this.look ? 0.3 : 0.16);
+            // An empty case, thrown to the right of the soldier. In first person, the hands throw it.
+            if (!this.look) this.particles.burst(1, e.x - e.dz * 0.4, 1.2, e.z + e.dx * 0.4, PALETTE.brass, { speed: 2.5, up: 4, size: 0.12, life: 0.7, gravity: 14 });
           }
           // A shot must not put out the light of an explosion.
           if (this.flash.intensity > 60) break;
@@ -530,7 +632,8 @@ export class View {
           this.flash.intensity = (this.night ? 45 : 16) * (e.heavy ? 1.3 : 1);
           break;
         case 'impact':
-          this.particles.burst(e.flesh ? 3 : 4, e.x, this.config.gunHeight, e.z, e.flesh ? PALETTE.blood : PALETTE.sparks, { speed: 4, up: 3, size: e.flesh ? 0.11 : 0.07, life: 0.35, gravity: 14 });
+          if (this.look && !e.flesh) this.particles.burst(7, e.x, this.shotHeight(e.x, e.z), e.z, 0x8d867a, { speed: 1.8, up: 1.6, size: 0.05, life: 0.5, gravity: 5 });
+          this.particles.burst(e.flesh ? 3 : 4, e.x, this.shotHeight(e.x, e.z), e.z, e.flesh ? PALETTE.blood : PALETTE.sparks, { speed: 4, up: 3, size: e.flesh ? 0.11 : 0.07, life: 0.35, gravity: 14 });
           break;
         case 'kill':
           if (isBoss(e.kind)) {
@@ -657,11 +760,21 @@ export class View {
     for (const kind of KINDS) this.hordes[kind].end();
   }
 
+  /** In the rules all shots are level. Seen from the eyes, they go where the aim points, up or down. */
+  private shotHeight(x: number, z: number): number {
+    if (!this.look) return this.config.gunHeight;
+    const far = Math.hypot(x - this.camera.position.x, z - this.camera.position.z);
+    return THREE.MathUtils.clamp(lerp(BARREL, EYES, Math.min(1, far / MEETS)) + Math.tan(this.look.pitch) * far, 0.15, 7);
+  }
+
   private drawBullets(sim: Sim, heavy: boolean): void {
     (this.bullets.material as THREE.MeshBasicMaterial).color.setHex(heavy ? PALETTE.heavyBullet : PALETTE.bullet);
     scale.set(heavy ? 1.7 : 1, 1, heavy ? 1.5 : 1);
     const bullets = sim.bullets();
     const count = Math.min(MAX_BULLETS, bullets.length);
+    this.bullets.visible = !this.look;
+    this.trails.visible = !!this.look;
+    if (this.look) return this.drawTrails(bullets.slice(0, count), heavy);
     for (let i = 0; i < count; i++) {
       const b = bullets[i];
       rotation.setFromEuler(euler.set(0, Math.atan2(b.dx, b.dz), 0));
@@ -670,6 +783,33 @@ export class View {
     scale.setScalar(1);
     this.bullets.count = count;
     this.bullets.instanceMatrix.needsUpdate = true;
+  }
+
+  /** From the barrel to the middle of the screen, `far` meters ahead. */
+  private onTheWay(b: Bullet, far: number, out: THREE.Vector3): THREE.Vector3 {
+    const { x, z } = this.camera.position;
+    const aside = BARREL_SIDE * Math.max(0, 1 - far / MEETS);
+    out.set(x + b.dx * far - b.dz * aside, 0, z + b.dz * far + b.dx * aside);
+    out.y = this.shotHeight(out.x, out.z);
+    return out;
+  }
+
+  private drawTrails(bullets: Bullet[], heavy: boolean): void {
+    const wide = heavy ? 0.06 : 0.042;
+    bullets.forEach((b, i) => {
+      const far = Math.hypot(b.x - this.camera.position.x, b.z - this.camera.position.z);
+      // Nothing before the end of the barrel.
+      const tail = this.onTheWay(b, Math.max(1.1, far - TRAIL), position);
+      const way = this.onTheWay(b, Math.max(1.2, far), boneWay).sub(tail);
+      const long = way.length();
+      rotation.setFromUnitVectors(FORWARD, way.divideScalar(long));
+      // Wider far away, or it would be thinner than a pixel.
+      const size = wide * (1 + far * 0.04);
+      this.trails.setMatrixAt(i, matrix.compose(tail, rotation, scale.set(size, size, long)));
+    });
+    scale.setScalar(1);
+    this.trails.count = bullets.length;
+    this.trails.instanceMatrix.needsUpdate = true;
   }
 
   /** They float and turn, and blink when about to go away. */

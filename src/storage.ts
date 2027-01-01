@@ -2,9 +2,14 @@ import { SCENES, type Progress, type SceneName } from './sim';
 
 const KEY = 'zombie-game-blood:v1';
 
+/** How a match is seen: from above, or through the eyes of the soldier. */
+export const SIGHTS = ['above', 'eyes'] as const;
+export type Sight = (typeof SIGHTS)[number];
+
 /** A match in progress. It goes on from the start of `phase`, on the same map. */
 export interface SavedMatch extends Progress {
   scene: SceneName;
+  sight: Sight;
   phase: number;
   seed: number;
   phasesCleared: number;
@@ -17,12 +22,15 @@ export type Place = SceneName | 'random';
 
 export interface Save {
   place: Place;
+  sight: Sight;
   pr: number;
   bestScore: number;
   bestPhase: number;
   /** From 0 to 1. */
   volume: number;
   music: number;
+  /** How fast the mouse turns the eyes, from 0 to 1. */
+  turning: number;
   /** Whether the soldier talks. */
   speech: boolean;
   /** Still here on load means the page was closed mid-match. With no health left, the match is only waiting to be settled. */
@@ -38,9 +46,12 @@ const level = (v: unknown, otherwise: number) => (typeof v === 'number' && Numbe
 
 const scene = (v: unknown): SceneName | undefined => SCENES.find((name) => name === v);
 
+const sight = (v: unknown): Sight => SIGHTS.find((name) => name === v) ?? 'above';
+
 const readMatch = (raw: any): SavedMatch => ({
   // Matches saved before there was a choice were on the street.
   scene: scene(raw.scene) ?? 'street',
+  sight: sight(raw.sight),
   phase: Math.max(1, count(raw.phase, 9999)),
   seed: count(raw.seed),
   phasesCleared: count(raw.phasesCleared),
@@ -74,11 +85,13 @@ function stored(): unknown {
 export function loadSave(raw: any = stored()): Save {
   return {
     place: scene(raw?.place) ?? 'random',
+    sight: sight(raw?.sight),
     pr: count(raw?.pr, 3000),
     bestScore: count(raw?.bestScore, Number.MAX_SAFE_INTEGER),
     bestPhase: count(raw?.bestPhase),
     volume: level(raw?.volume, 0.8),
     music: level(raw?.music, 0.7),
+    turning: level(raw?.turning, 0.4),
     speech: raw?.speech !== false,
     pending: raw?.pending ? readMatch(raw.pending) : null,
   };

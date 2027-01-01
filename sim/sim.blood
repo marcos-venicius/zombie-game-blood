@@ -14,6 +14,8 @@ pub struct Input {
     light: Option<Line> = .None
     /// Ground point at the center of the screen. Without one, the camera is over the player.
     camera: Option<Point> = .None
+    /// Seen through the eyes of the soldier, instead of from above.
+    eyes: bool = false
 }
 
 @derive(Copy)
@@ -280,6 +282,7 @@ pub struct Sim {
     status: Status = .Running
     totals: Totals
     camera: Point
+    eyes: bool = false
     hold_seconds: f64
     held: f64 = 0.0
     /// Seconds left to finish using a medkit, or 0 when not using one.
@@ -352,6 +355,7 @@ pub fn Sim.step(mut s: Sim, input: Input) {
         light_wall(mut s, input)
     }
     s.camera = input.camera ?? s.player.body.at()
+    s.eyes = input.eyes
     move_bullets(mut s)
     drop_bombs(mut s)
     update_field(mut s)
@@ -387,13 +391,43 @@ pub fn on_screen(camera: Point, p: Point) -> bool {
     (p.x - camera.x).abs() < SCREEN_SIDE && dz > -SCREEN_TOP && dz < SCREEN_BOTTOM
 }
 
+/// Whether the line between two points passes over this block.
+fn covers(b: Block, from: Point, to: Point) -> bool {
+    let enter: f64 = 0.0
+    let leave: f64 = 1.0
+    let starts: [f64; 2] = [from.x - b.x, from.z - b.z]
+    let ways: [f64; 2] = [to.x - from.x, to.z - from.z]
+    let halves: [f64; 2] = [b.width / 2.0, b.depth / 2.0]
+    for i in 0..2u64 {
+        if ways[i].abs() < 0.000001 {
+            if starts[i].abs() > halves[i] { return false }
+            continue
+        }
+        let a = (-halves[i] - starts[i]) / ways[i]
+        let z = (halves[i] - starts[i]) / ways[i]
+        enter = enter.max(a.min(z))
+        leave = leave.min(a.max(z))
+    }
+    enter < leave
+}
+
+/// Whether the player would see something appear there.
+pub fn Sim.in_sight(s: Sim, p: Point) -> bool {
+    if !s.eyes { return on_screen(s.camera, p) }
+    let from = s.player.body.at()
+    let ahead = (p.x - from.x) * s.player.yaw.sin() + (p.z - from.z) * s.player.yaw.cos()
+    if ahead < p.distance(from) * EYES_SIDE { return false }
+    for b in s.map.blocks { if b.height >= EYES_COVER && covers(b, from, p) { return false } }
+    true
+}
+
 fn hidden_spot(mut s: Sim) -> Option<Point> {
     let player = s.player.body.at()
     for _ in 0..30u64 {
         let cell = (s.rng.next() * s.map.cells.len().to_f64()).to_i64()
         if s.map.cells[cell.to_u64()] != 0 { continue }
         let p = s.map.center(cell)
-        if !on_screen(s.camera, p) && p.distance(player) >= MIN_SPAWN_DISTANCE { return .Some(p) }
+        if !s.in_sight(p) && p.distance(player) >= MIN_SPAWN_DISTANCE { return .Some(p) }
     }
     .None
 }
@@ -451,6 +485,32 @@ fn shoot(mut s: Sim, input: Input) {
     if !heavy { return }
     s.totals.minigun -= 1
     if s.totals.minigun == 0 { s.events.push(.MinigunBroke(at)) }
+}
+
+/// Who the aim is helped towards, looking that way: the one nearest to the middle of the screen that a bullet can reach.
+/// `last` is the one it was already going to, kept while it makes sense, so the aim doesn't jump between two.
+pub fn Sim.aimed_at(s: Sim, yaw: f64, last: u32) -> Option<u64> {
+    let from = s.player.body.at()
+    let best: Option<u64> = .None
+    let least = std.f64.INFINITY
+    for i in 0..s.zombies.len() {
+        let z = s.zombies[i]
+        if z.rising > RISE_HIDDEN { continue }
+        let dx = z.body.x - from.x
+        let dz = z.body.z - from.z
+        let d = length2(dx, dz)
+        if d < 0.3 || d > AIM_RANGE { continue }
+        let ahead = dx * yaw.sin() + dz * yaw.cos()
+        if ahead <= 0.0 { continue }
+        let side = (dx * yaw.cos() - dz * yaw.sin()).abs()
+        let off = ((side - z.body.radius).max(0.0) / ahead).atan()
+        if off > AIM_CONE { continue }
+        let score = off + d * 0.002 - if z.id == last { 0.06 } else { 0.0 }
+        if score >= least || s.map.cast_over(from, dx / d, dz / d, d, true) < d { continue }
+        best = .Some(i)
+        least = score
+    }
+    best
 }
 
 fn throw_bomb(mut s: Sim, input: Input) {
@@ -513,12 +573,12 @@ fn burn_boss(mut s: Sim, i: u64) {
 }
 
 fn move_bullets(mut s: Sim) {
-    let distance = BULLET_SPEED * STEP
+    let distance = (if s.eyes { BULLET_SPEED_EYES } else { BULLET_SPEED }) * STEP
     let i = s.bullets.len()
     while i > 0 {
         i -= 1
         let b = s.bullets[i]
-        let wall = s.map.cast(b.at, b.dx, b.dz, distance)
+        let wall = s.map.cast_over(b.at, b.dx, b.dz, distance, s.eyes)
         let spent = false
         // From the nearest on, until something stops it.
         while !spent {
@@ -1153,7 +1213,7 @@ fn come_out(mut s: Sim, spot: Point) -> Option<u64> {
     for i in 0..s.zombies.len() {
         let z = s.zombies[i]
         let d = z.body.at().distance(player)
-        if d <= distance || z.burning > 0.0 || z.kind.is_boss() || on_screen(s.camera, z.body.at()) { continue }
+        if d <= distance || z.burning > 0.0 || z.kind.is_boss() || s.in_sight(z.body.at()) { continue }
         distance = d
         farthest = .Some(i)
     }

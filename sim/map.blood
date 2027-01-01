@@ -101,6 +101,12 @@ pub fn GameMap.is_blocked(m: GameMap, row: i64, col: i64) -> bool {
     row < 0 || col < 0 || row >= m.rows || col >= m.cols || m.cells[(row * m.cols + col).to_u64()] != 0
 }
 
+fn GameMap.low_at(m: GameMap, row: i64, col: i64) -> bool {
+    if row < 0 || col < 0 || row >= m.rows || col >= m.cols { return false }
+    let number = m.cells[(row * m.cols + col).to_u64()]
+    number != 0 && m.is_low(m.blocks[(number - 1).to_u64()])
+}
+
 /// The cell under a point. A point outside the arena gives the nearest cell.
 pub fn GameMap.cell_of(m: GameMap, p: Point) -> i64 {
     let col = std.num.clamp((p.x + m.half_x()).floor().to_i64(), 0, m.cols - 1)
@@ -433,8 +439,16 @@ pub fn generate_map(scene: Scene, phase: u32, seed: u32) -> GameMap {
     b.map
 }
 
+/// Whether it looks lower than the eyes of the soldier: barriers, headstones, walls and tombs. In the cemetery, the square ones are trees and statues.
+pub fn GameMap.is_low(m: GameMap, b: Block) -> bool {
+    b.width.min(b.depth) == 1.0 || (m.scene == .Cemetery && b.height == LOW && b.width != b.depth)
+}
+
 /// Distance from a point to the first obstacle in a direction (unit vector), up to `limit`.
-pub fn GameMap.cast(m: GameMap, from: Point, dx: f64, dz: f64, limit: f64) -> f64 {
+pub fn GameMap.cast(m: GameMap, from: Point, dx: f64, dz: f64, limit: f64) -> f64 { m.cast_over(from, dx, dz, limit, false) }
+
+/// The same, and when `over` is true it goes over what is low.
+pub fn GameMap.cast_over(m: GameMap, from: Point, dx: f64, dz: f64, limit: f64, over: bool) -> f64 {
     let px = from.x + m.half_x()
     let pz = from.z + m.half_z()
     let col = px.floor().to_i64()
@@ -448,7 +462,7 @@ pub fn GameMap.cast(m: GameMap, from: Point, dx: f64, dz: f64, limit: f64) -> f6
     let next_r = if dz == 0.0 { far } else if dz > 0.0 { (row.to_f64() + 1.0 - pz) * per_r } else { (pz - row.to_f64()) * per_r }
     let distance = 0.0
     while distance <= limit {
-        if m.is_blocked(row, col) { return distance }
+        if m.is_blocked(row, col) && !(over && m.low_at(row, col)) { return distance }
         if next_c < next_r {
             distance = next_c
             next_c += per_c

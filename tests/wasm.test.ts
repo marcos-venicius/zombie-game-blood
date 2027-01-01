@@ -4,7 +4,7 @@ import { CARDS, loadRules, takenCards, type SimInput } from '../src/sim';
 
 // The rules have their own tests, in Blood. These check the bridge: that each number arrives in the right place.
 const rules = await loadRules(readFileSync(new URL('../src/zombie.wasm', import.meta.url)));
-const still: SimInput = { moveX: 0, moveZ: 0, aimX: 0, aimZ: 0, firing: false, bomb: null, heal: false, light: null, camera: { x: 0, z: 0 } };
+const still: SimInput = { moveX: 0, moveZ: 0, aimX: 0, aimZ: 0, firing: false, bomb: null, heal: false, light: null, camera: { x: 0, z: 0 }, eyes: false };
 
 it('reads the configuration and the ranking', () => {
   expect(rules.config.step).toBeCloseTo(1 / 60);

@@ -17,6 +17,8 @@ export type PropKind = (typeof PROPS)[number];
 /** What the cemetery is made of. */
 export const STONES = ['mausoleum', 'tomb', 'headstone', 'cross', 'angel', 'deadtree', 'stonewall'] as const;
 export type StoneKind = (typeof STONES)[number];
+/** What the soldier sees of themself in first person: two weapons and a closed hand, which serves for both sides. */
+const OWN = ['rifle', 'minigun', 'fist'] as const;
 const ITEMS = ['medkit', 'fuel', 'minigun', 'rifle'] as const;
 
 /** A walk cycle, with every vertex of every frame stored in textures. Stands with its center at half its height. */
@@ -71,6 +73,10 @@ export interface Assets {
   props: Record<PropKind, Prop>;
   stones: Record<StoneKind, Prop>;
   items: Record<(typeof ITEMS)[number], Thing>;
+  /** As they come in the files, with their middle at 0. The weapons point at -X. */
+  own: Record<(typeof OWN)[number], Thing>;
+  /** White paint on black. */
+  spray: THREE.Texture;
   asphalt: THREE.Texture;
   sidewalk: THREE.Texture;
   facade: THREE.Texture;
@@ -238,6 +244,14 @@ function makeThing(gltf: Gltf, kind: (typeof ITEMS)[number]): Thing {
   return { geometry, map: mapOf(mesh) };
 }
 
+function makeOwn(gltf: Gltf): Thing {
+  const mesh = meshOf(gltf.scene);
+  const map = mapOf(mesh);
+  // So close to the eyes, and at such a slant, it would be a blur.
+  map.anisotropy = 8;
+  return { geometry: mesh.geometry.clone().center(), map };
+}
+
 /** `glow` is how much of its own light it gives, to be found in the dark. */
 function meshOfThing({ geometry, map }: Thing, glow: number): THREE.Mesh {
   const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ map, emissiveMap: map, emissive: 0xffffff, emissiveIntensity: glow }));
@@ -325,12 +339,14 @@ export async function loadAssets(config: Config): Promise<Assets> {
     t.anisotropy = 8;
     return t;
   };
-  const [soldier, zombies, props, things, stones, asphalt, sidewalk, facade, soil, gravel] = await Promise.all([
+  const [soldier, zombies, props, things, own, stones, spray, asphalt, sidewalk, facade, soil, gravel] = await Promise.all([
     model('soldier'),
     Promise.all(KINDS.map(model)),
     Promise.all(PROPS.map(model)),
     Promise.all(ITEMS.map(model)),
+    Promise.all(OWN.map((k) => model(`fp-${k}`))),
     Promise.all(STONES.map(model)),
+    texture('spray'),
     texture('asphalt'),
     texture('sidewalk'),
     texture('facade'),
@@ -346,6 +362,8 @@ export async function loadAssets(config: Config): Promise<Assets> {
     props: Object.fromEntries(PROPS.map((k, i) => [k, makeProp(props[i])])) as Record<PropKind, Prop>,
     stones: Object.fromEntries(STONES.map((k, i) => [k, makeProp(stones[i], 0.5)])) as Record<StoneKind, Prop>,
     items,
+    own: Object.fromEntries(OWN.map((k, i) => [k, makeOwn(own[i])])) as Assets['own'],
+    spray,
     asphalt,
     sidewalk,
     facade,
