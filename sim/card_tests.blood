@@ -1,0 +1,151 @@
+namespace zombie.card_tests
+
+/// A match where nothing gets in the way, not even the obstacles.
+fn quiet(card: zombie.Card, times: u64) -> zombie.Sim {
+    let s = zombie.Sim.new(1, 3, zombie.Totals {})
+    s.level.target_alive = 0
+    s.zombies.clear()
+    for cell in mut s.map.cells { cell = 0 }
+    for _ in 0..times { s.take_card(card) }
+    s
+}
+
+fn still() -> zombie.Input { zombie.Input { aim: zombie.Point { x: 0.0, z: 0.0 } } }
+
+fn run(mut s: zombie.Sim, input: zombie.Input, seconds: f64) {
+    for _ in 0..(seconds / zombie.STEP).round().to_u64() { s.step(input) }
+}
+
+/// Puts a zombie straight ahead of the player.
+fn place(mut s: zombie.Sim, ahead: f64) {
+    assert s.spawn(.Common)
+    let i = s.zombies.len() - 1
+    s.zombies[i].body.x = s.player.body.x
+    s.zombies[i].body.z = s.player.body.z - ahead
+}
+
+test "the offer is three different cards that can still be taken, the same for a seed" {
+    for seed in 0..200u32 {
+        let cards: u32 = 0
+        let taken: u32 = 0
+        // Far more phases than there are cards.
+        for phase in 2..40u32 {
+            let offered = zombie.offer(phase, cards, seed * 77 + phase)
+            assert offered == zombie.offer(phase, cards, seed * 77 + phase)
+            if offered.len() == 0 { break }
+            assert offered.len() == 3 || taken > 15
+            for i in 0..offered.len() {
+                assert zombie.card_level(cards, offered[i]) < offered[i].most()
+                assert phase >= zombie.BLOATER_FIRST_PHASE || offered[i] != .RubberBoots
+                for j in 0..i { assert offered[i] != offered[j] }
+            }
+            let chosen = offered[(seed % 3).to_u64() % offered.len()]
+            let before = zombie.card_level(cards, chosen)
+            cards = zombie.with_card(cards, chosen)
+            assert zombie.card_level(cards, chosen) == before + 1
+            taken += 1
+        }
+        assert taken == 25 && zombie.valid_cards(cards) == cards
+    }
+    assert zombie.card_level(zombie.valid_cards(0xffffffffu32), .Napalm) == 1
+}
+
+test "piercing ammo goes through one more zombie each time" {
+    for times in 0..3u64 {
+        let s = quiet(.Piercing, times)
+        for i in 0..4u64 { place(mut s, 4.0 + i.to_f64() * 1.3) }
+        s.bullets.push(zombie.Bullet { at: s.player.body.at(), dx: 0.0, dz: -1.0, pierce: zombie.card_level(s.totals.cards, .Piercing) })
+        run(mut s, still(), 0.3)
+        let hit: u64 = 0
+        for z in s.zombies { if z.hp < zombie.Kind.Common.spec().hp {
+            hit += 1
+            // Once each.
+            assert z.hp == zombie.Kind.Common.spec().hp - zombie.BULLET_DAMAGE
+        } }
+        assert hit == times + 1 && s.bullets.len() == 0
+    }
+}
+
+test "the trigger shoots faster, and the boots run faster" {
+    let plain = quiet(.Trigger, 0)
+    let quick = quiet(.Trigger, 3)
+    let shooting = zombie.Input { aim: zombie.Point { x: 0.0, z: 0.0 }, firing: true }
+    let shots: [u64; 2] = [0, 0]
+    for _ in 0..240u64 {
+        plain.events.clear()
+        quick.events.clear()
+        plain.step(shooting)
+        quick.step(shooting)
+        for e in plain.events { if e is .Shot(_, _, _) { shots[0] += 1 } }
+        for e in quick.events { if e is .Shot(_, _, _) { shots[1] += 1 } }
+    }
+    assert shots[0] == 48 && shots[1] >= 69 && shots[1] <= 70
+    let s = quiet(.Boots, 2)
+    let from = s.player.body.z
+    run(mut s, zombie.Input { aim: zombie.Point { x: 0.0, z: 0.0 }, move_z: -1.0 }, 1.0)
+    assert ((from - s.player.body.z) - zombie.PLAYER_SPEED * 1.16).abs() < 0.2
+}
+
+test "the bomb comes back sooner, and napalm burns where it fell" {
+    let s = quiet(.Bomber, 2)
+    s.take_card(.Napalm)
+    let at = zombie.Point { x: s.player.body.x, z: s.player.body.z - 15.0 }
+    s.step(zombie.Input { aim: at, bomb: .Some(at) })
+    assert s.totals.bomb_cooldown == 5.0
+    run(mut s, still(), zombie.BOMB_DELAY)
+    assert s.walls.len() == 3
+    place(mut s, 15.0)
+    s.step(still())
+    assert s.zombies[0].burning > 0.0
+    run(mut s, still(), zombie.NAPALM_SECONDS)
+    assert s.walls.len() == 0 && s.zombies.len() == 0
+}
+
+test "the vest and the rubber boots take part of the damage" {
+    let s = quiet(.Vest, 3)
+    place(mut s, 0.9)
+    s.step(still())
+    assert (s.totals.hp - (100.0 - 8.0 * 0.64)).abs() < 0.001
+    let wet = quiet(.RubberBoots, 1)
+    wet.puddles.push(zombie.Puddle { at: wet.player.body.at(), time_left: 2.0 })
+    wet.step(still())
+    assert wet.totals.hp == 100.0 - zombie.ACID_DAMAGE / 2.0
+}
+
+test "cold blood gives life back every 30 kills" {
+    let s = quiet(.ColdBlood, 2)
+    s.totals.hp = 50.0
+    for n in 1..61u32 {
+        place(mut s, 12.0)
+        s.zombies[0].hp = 1.0
+        s.bombs.push(zombie.Bomb { at: s.zombies[0].body.at(), time_left: 0.0 })
+        s.step(still())
+        assert s.totals.kills == n && s.totals.hp == 50.0 + (n / 30).to_f64() * 10.0
+    }
+}
+
+test "the tank, the barrel and the rhythm raise their limits" {
+    let s = quiet(.Tank, 2)
+    assert s.totals.fuel == 2 && s.totals.fuel_carried() == 4
+    // Past the limit nothing changes.
+    s.take_card(.Tank)
+    assert s.totals.fuel == 2
+    for _ in 0..3u64 { s.take_card(.Barrel) }
+    s.totals.fury = s.totals.fury_needed().to_f64()
+    s.minigun_drop = .Some(zombie.Item { at: s.player.body.at(), time_left: 5.0 })
+    s.step(still())
+    assert s.totals.minigun == 600
+    s.take_card(.Rhythm)
+    s.totals.streak = 20
+    s.totals.streak_left = s.totals.streak_seconds()
+    run(mut s, still(), 3.5)
+    assert s.totals.streak == 20
+    run(mut s, still(), 0.6)
+    assert s.totals.streak == 0
+}
+
+test "the cards go on to the next phase" {
+    let s = quiet(.Boots, 1)
+    let next = zombie.Sim.new(2, 4, s.totals)
+    assert zombie.card_level(next.totals.cards, .Boots) == 1
+}

@@ -13,8 +13,10 @@ interface Exports {
   game_restore(
     game: bigint, hp: number, bombCooldown: number, score: number, kills: number, rankedKills: number, phaseKills: number,
     medkits: number, medkitIn: number, fury: number, minigunsTaken: number, minigun: number,
-    fuel: number, fuelIn: number,
+    fuel: number, fuelIn: number, cards: number,
   ): number;
+  game_take_card(game: bigint, card: number): number;
+  game_card_offer(phase: number, cards: number, seed: number, out: number, length: number): number;
   game_step(
     game: bigint, moveX: number, moveZ: number, aimX: number, aimZ: number,
     firing: number, bomb: number, bombX: number, bombZ: number, heal: number,
@@ -42,6 +44,21 @@ interface Exports {
 
 export const KINDS = ['common', 'runner', 'tank', 'boss', 'bloater'] as const;
 export type ZombieKind = (typeof KINDS)[number];
+/** The cards to choose from between phases, in the order of sim/cards.blood. */
+export const CARDS = ['piercing', 'trigger', 'bomber', 'napalm', 'boots', 'vest', 'coldblood', 'tank', 'barrel', 'rubberboots', 'rhythm'] as const;
+export type CardName = (typeof CARDS)[number];
+
+export interface Card {
+  name: CardName;
+  /** How many times it was taken, and how many it can be. */
+  level: number;
+  most: number;
+}
+
+/** Every card already taken, out of the number that holds them: two bits each. */
+export const takenCards = (cards: number): { name: CardName; level: number }[] =>
+  CARDS.map((name, i) => ({ name, level: (cards >> (i * 2)) & 3 })).filter((card) => card.level > 0);
+
 const STATUSES = ['running', 'cleared', 'dead'] as const;
 
 export interface SimInput {
@@ -80,6 +97,8 @@ export interface Progress {
   /** Cans of fuel carried, each good for one wall of fire, and seconds until the next one appears on the map. */
   fuel: number;
   fuelIn: number;
+  /** The cards chosen in this match, all in one number. */
+  cards: number;
 }
 
 export interface Point {
@@ -92,9 +111,10 @@ export interface Line {
   to: Point;
 }
 
-/** A wall of fire. */
+/** A wall of fire. `seconds` is how long it burns in all. */
 export interface Wall extends Line {
   timeLeft: number;
+  seconds: number;
 }
 
 export interface Block extends Point {
@@ -181,7 +201,9 @@ export type SimEvent =
   | { type: 'spat'; x: number; z: number }
   | { type: 'splash'; x: number; z: number }
   | { type: 'portal'; x: number; z: number }
-  | { type: 'burst'; x: number; z: number };
+  | { type: 'burst'; x: number; z: number }
+  /** Kills gave some life back. */
+  | { type: 'mended'; x: number; z: number; life: number };
 
 export interface RankInfo {
   /** 0 to 29. */
@@ -224,24 +246,22 @@ export async function loadRules(wasm: BufferSource) {
     step: c[0],
     player: { radius: c[1], height: c[2], maxHp: c[3] },
     gunHeight: c[4],
-    bomb: { cooldown: c[5], delay: c[6], radius: c[7] },
-    zoneRadius: c[8],
-    maxAlive: c[9],
-    maxCorpses: c[10],
-    corpseSeconds: c[11],
-    evaporateSeconds: c[12],
-    medkit: { carried: c[19], heal: c[20], use: c[21] },
-    minigunShots: c[22],
-    fuelCarried: c[23],
-    acid: { radius: c[29], seconds: c[30] },
-    burstRadius: c[33],
-    wall: { shortest: c[24], longest: c[25], seconds: c[26] },
+    bomb: { delay: c[5], radius: c[6] },
+    zoneRadius: c[7],
+    maxAlive: c[8],
+    maxCorpses: c[9],
+    corpseSeconds: c[10],
+    evaporateSeconds: c[11],
+    medkit: { carried: c[18], heal: c[19], use: c[20] },
+    acid: { radius: c[26], seconds: c[27] },
+    burstRadius: c[30],
+    wall: { shortest: c[21], longest: c[22], seconds: c[23] },
     zombies: {
-      common: { radius: c[13], height: c[14] },
-      runner: { radius: c[15], height: c[16] },
-      tank: { radius: c[17], height: c[18] },
-      boss: { radius: c[27], height: c[28] },
-      bloater: { radius: c[31], height: c[32] },
+      common: { radius: c[12], height: c[13] },
+      runner: { radius: c[14], height: c[15] },
+      tank: { radius: c[16], height: c[17] },
+      boss: { radius: c[24], height: c[25] },
+      bloater: { radius: c[28], height: c[29] },
     } satisfies Record<ZombieKind, { radius: number; height: number }>,
   };
 
@@ -257,11 +277,18 @@ export async function loadRules(wasm: BufferSource) {
     return { phasePr, killPr, cost, newPr, delta: newPr - pr };
   };
 
+  /** The cards to choose from before a phase. Empty once all of them were taken. */
+  const offer = (phase: number, cards: number, seed: number): Card[] => {
+    const count = e.game_card_offer(phase, cards, seed, buffer, BUFFER_NUMBERS);
+    const v = doubles();
+    return Array.from({ length: count }, (_, i) => ({ name: CARDS[v[i * 3]], level: v[i * 3 + 1], most: v[i * 3 + 2] }));
+  };
+
   /** Starts a match, or continues a saved one. Only one runs at a time, so free() the previous one first. */
   const newMatch = (phase: number, seed: number, from?: Progress) => {
     const game = e.game_new(phase, seed);
     if (!game) throw new Error('No memory for the match');
-    if (from) e.game_restore(game, from.hp, from.bombCooldown, from.score, from.kills, from.rankedKills, from.phaseKills, from.medkits, from.medkitIn, from.fury, from.minigunsTaken, from.minigun, from.fuel, from.fuelIn);
+    if (from) e.game_restore(game, from.hp, from.bombCooldown, from.score, from.kills, from.rankedKills, from.phaseKills, from.medkits, from.medkitIn, from.fury, from.minigunsTaken, from.minigun, from.fuel, from.fuelIn, from.cards);
 
     type List = (game: bigint, out: number, length: number) => number;
     const list = <T>(read: List, width: number, row: (v: Float32Array, at: number) => T): T[] => {
@@ -307,12 +334,20 @@ export async function loadRules(wasm: BufferSource) {
           boss: s[32] === 1 ? { hp: s[33], maxHp: s[34], x: s[35], z: s[36] } : null,
           /** Kills in a row, what they multiply the points by, and the share of time left for the next one. */
           streak: { kills: s[37], times: s[38], left: s[39] },
+          cards: s[40],
+          /** Limits that the cards raise: seconds the bomb takes, cans carried, and shots of a new minigun. */
+          bombRecharge: s[41],
+          fuelCarried: s[42],
+          minigunShots: s[43],
         };
       },
       step(i: SimInput): void {
         const { x, z } = i.bomb ?? { x: 0, z: 0 };
         const { from, to } = i.light ?? { from: { x: 0, z: 0 }, to: { x: 0, z: 0 } };
         e.game_step(game, i.moveX, i.moveZ, i.aimX, i.aimZ, i.firing ? 1 : 0, i.bomb ? 1 : 0, x, z, i.heal ? 1 : 0, i.light ? 1 : 0, from.x, from.z, to.x, to.z, i.camera.x, i.camera.z);
+      },
+      takeCard(card: CardName): void {
+        e.game_take_card(game, CARDS.indexOf(card));
       },
       enterPhase(phase: number, seed: number): void {
         e.game_enter_phase(game, phase, seed);
@@ -338,7 +373,7 @@ export async function loadRules(wasm: BufferSource) {
       minigun: () => list<Item>(e.game_minigun, 3, (v, a) => ({ x: v[a], z: v[a + 1], timeLeft: v[a + 2] }))[0] as Item | undefined,
       fuel: () => list<Item>(e.game_fuel, 3, (v, a) => ({ x: v[a], z: v[a + 1], timeLeft: v[a + 2] }))[0] as Item | undefined,
       walls: () =>
-        list<Wall>(e.game_walls, 5, (v, a) => ({ from: { x: v[a], z: v[a + 1] }, to: { x: v[a + 2], z: v[a + 3] }, timeLeft: v[a + 4] })),
+        list<Wall>(e.game_walls, 6, (v, a) => ({ from: { x: v[a], z: v[a + 1] }, to: { x: v[a + 2], z: v[a + 3] }, timeLeft: v[a + 4], seconds: v[a + 5] })),
       spits: () =>
         list<Spit>(e.game_spits, 6, (v, a) => ({ from: { x: v[a], z: v[a + 1] }, to: { x: v[a + 2], z: v[a + 3] }, timeLeft: v[a + 4], flight: v[a + 5] })),
       puddles: () => list<Puddle>(e.game_puddles, 5, (v, a) => ({ x: v[a], z: v[a + 1], timeLeft: v[a + 2], radius: v[a + 3], seconds: v[a + 4] })),
@@ -367,13 +402,14 @@ export async function loadRules(wasm: BufferSource) {
             case 16: return { type: 'splash', ...at };
             case 17: return { type: 'portal', ...at };
             case 18: return { type: 'burst', ...at };
+            case 19: return { type: 'mended', ...at, life: v[a + 3] };
             default: return { type: 'hurt' };
           }
         }),
     };
   };
 
-  return { config, rank, settle, newMatch };
+  return { config, rank, settle, offer, newMatch };
 }
 
 export type Config = Rules['config'];

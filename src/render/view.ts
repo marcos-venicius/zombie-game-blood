@@ -663,11 +663,11 @@ export class View {
     }
     this.scorches.forEach((scorch, i) => (scorch.visible = i < walls.length));
     walls.forEach((wall, i) => {
-      this.flames.wall(wall, this.config.wall.seconds);
+      this.flames.wall(wall);
       const length = this.alongLine(this.scorches[i], wall);
       // The texture fades towards its edges, so it has to go past the ends.
       this.scorches[i].scale.z = length + 4;
-      const strength = Math.min(1, wall.timeLeft, (this.config.wall.seconds - wall.timeLeft) * 4);
+      const strength = Math.min(1, wall.timeLeft, (wall.seconds - wall.timeLeft) * 4);
       const [burnt, glow] = this.scorches[i].children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[];
       burnt.material.opacity = 0.9 * strength;
       glow.material.opacity = (0.42 + Math.sin(this.time * 19) * 0.05 + Math.sin(this.time * 31) * 0.04) * strength;

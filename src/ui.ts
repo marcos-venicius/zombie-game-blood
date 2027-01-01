@@ -1,8 +1,10 @@
-import type { Config, Item, Point, RankInfo, Settlement, State } from './sim';
+import type { Card, CardName, Config, Item, Point, RankInfo, Settlement, State } from './sim';
 import type { Cue } from './sound';
 import type { Save } from './storage';
 
 const EMBLEMS = import.meta.glob<string>('./assets/ui/*.webp', { eager: true, query: '?url', import: 'default' });
+
+const CARD_ART = import.meta.glob<string>('./assets/cards/*.webp', { eager: true, query: '?url', import: 'default' });
 
 const $ = (id: string) => document.getElementById(id)!;
 const number = new Intl.NumberFormat('pt-BR');
@@ -31,6 +33,25 @@ function replay(el: Element, name: string): void {
   void (el as HTMLElement).offsetWidth;
   el.classList.add(name);
 }
+
+/** What each card says. The numbers mirror the CARD_ ones in sim/config.blood. */
+const CARD_TEXT: Record<CardName, { title: string; effect: string }> = {
+  piercing: { title: 'Munição perfurante', effect: 'O tiro atravessa mais 1 zumbi' },
+  trigger: { title: 'Dedo leve', effect: 'Atira 15% mais rápido' },
+  bomber: { title: 'Bombardeio rápido', effect: 'A bomba recarrega 1,5 s antes' },
+  napalm: { title: 'Napalm', effect: 'A bomba deixa o chão em chamas por 3 s' },
+  boots: { title: 'Botas leves', effect: 'Você corre 8% mais rápido' },
+  vest: { title: 'Colete', effect: 'Você recebe 12% menos dano' },
+  coldblood: { title: 'Sangue frio', effect: 'Recupera 5 de vida a cada 30 mortes' },
+  tank: { title: 'Tanque extra', effect: 'Carrega mais 1 galão, e já vem cheio' },
+  barrel: { title: 'Cano reforçado', effect: 'A metralhadora vem com mais 100 tiros' },
+  rubberboots: { title: 'Bota de borracha', effect: 'O ácido machuca só a metade' },
+  rhythm: { title: 'Ritmo de guerra', effect: 'A sequência de mortes dura mais 1 s' },
+};
+/** The cards ignore clicks for this long, because the player was shooting a moment ago. */
+const CARDS_DEAF_MS = 600;
+const FUEL_ICON =
+  '<svg viewBox="0 0 24 24"><path d="M13 1c1 4-1 5.500-3 8-.8-1-1-2-1-3.200C6 8.500 4 11.500 4 15a8 8 0 0 0 16 0c0-3-1.500-5-2.500-6.500-.3 1.500-1 2.500-2 3C16 8 15.500 4 13 1zM12 21a3.800 3.800 0 0 1-3.800-3.800c0-2 1.800-3.200 2.800-5.200 2.500 1.500 4.800 3 4.800 5.200A3.800 3.800 0 0 1 12 21z" /></svg>';
 
 /** How long the whole HUD shows when a phase begins. */
 const FULL_HUD_MS = 2500;
@@ -112,6 +133,10 @@ export class Hud {
       [...$('medkits').children].forEach((el, i) => el.classList.toggle('full', i < sim.medkits));
       $('medkit-slot').classList.toggle('empty', sim.medkits === 0);
     }
+    if ($('fuel').childElementCount !== sim.fuelCarried) {
+      $('fuel').innerHTML = FUEL_ICON.repeat(sim.fuelCarried);
+      this.fuel = -1;
+    }
     if (sim.fuel !== this.fuel) {
       this.fuel = sim.fuel;
       [...$('fuel').children].forEach((el, i) => el.classList.toggle('full', i < sim.fuel));
@@ -122,14 +147,14 @@ export class Hud {
 
     const above = project(player.x, player.z);
     this.gauge('healing', above, 0.085, healing ? 1 - sim.healing / this.config.medkit.use : 0);
-    this.gauge('gun-wear', above, 0.105, sim.status === 'dead' ? 0 : sim.minigun / this.config.minigunShots);
+    this.gauge('gun-wear', above, 0.105, sim.status === 'dead' ? 0 : sim.minigun / sim.minigunShots);
 
     this.updateFury(sim, minigun);
     this.updateStreak(sim, above);
 
     const ready = sim.bombCooldown <= 0;
     this.set('bomb', ready ? 'pronta' : `${Math.ceil(sim.bombCooldown)} s`);
-    $('bomb-dial').style.setProperty('--left', String(sim.bombCooldown / this.config.bomb.cooldown));
+    $('bomb-dial').style.setProperty('--left', String(sim.bombCooldown / sim.bombRecharge));
     $('bomb-slot').classList.toggle('waiting', !ready);
     if (ready && !this.ready) replay($('bomb-slot'), 'ready');
     this.ready = ready;
@@ -138,7 +163,7 @@ export class Hud {
     this.point('pointer', boss ?? goal, project, player, boss ? this.config.zombies.boss.radius : radius, sim.status === 'running');
     const nearest = medkits.reduce<Point | null>((a, b) => (a && distance(a, player) <= distance(b, player) ? a : b), null);
     this.point('gun-pointer', minigun ?? goal, project, player, 0, sim.status === 'running' && !!minigun);
-    this.point('fuel-pointer', fuel ?? goal, project, player, 0, sim.status === 'running' && !!fuel && sim.fuel < this.config.fuelCarried);
+    this.point('fuel-pointer', fuel ?? goal, project, player, 0, sim.status === 'running' && !!fuel && sim.fuel < sim.fuelCarried);
     this.point('kit-pointer', nearest ?? goal, project, player, 0, sim.status === 'running' && !!nearest && sim.medkits < this.config.medkit.carried);
   }
 
@@ -155,9 +180,9 @@ export class Hud {
     const armed = sim.minigun > 0;
     this.set('fury-name', armed ? 'Metralhadora' : minigun ? 'Pegue a arma' : 'Fúria');
     this.set('fury-count', armed ? String(sim.minigun) : minigun ? `${Math.ceil(minigun.timeLeft)} s` : `${Math.floor(sim.fury)}/${sim.furyNeeded}`);
-    this.fill('fury-bar', armed ? sim.minigun / this.config.minigunShots : sim.fury / sim.furyNeeded);
+    this.fill('fury-bar', armed ? sim.minigun / sim.minigunShots : sim.fury / sim.furyNeeded);
     $('fury').classList.toggle('armed', armed);
-    $('gun-wear').classList.toggle('low', sim.minigun <= this.config.minigunShots * 0.25);
+    $('gun-wear').classList.toggle('low', sim.minigun <= sim.minigunShots * 0.25);
     $('fury').classList.toggle('waiting-gun', !!minigun);
     if (sim.fury < this.fury && sim.fury > 0) replay($('fury'), 'hit');
     this.fury = sim.fury;
@@ -212,6 +237,11 @@ export class Hud {
     replay($('medkit-slot'), event === 'pickup' ? 'gained' : 'used');
     this.float(at, event === 'pickup' ? '+1 kit' : `+${this.config.medkit.heal} de vida`, 'health');
     if (event === 'heal') $('healed').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 700, easing: 'ease-out' });
+  }
+
+  /** Life given back by a card. */
+  mended(life: number, at: { x: number; y: number }): void {
+    this.float(at, `+${life} de vida`, 'health');
   }
 
   fuelTaken(at: { x: number; y: number }): void {
@@ -320,10 +350,12 @@ function show(kind: string, html: string, actions: Record<string, () => void>): 
 
 // The arrows walk through the buttons, like in any game menu.
 window.addEventListener('keydown', (e) => {
-  if ($('screen').hidden || (e.code !== 'ArrowDown' && e.code !== 'ArrowUp')) return;
+  const way = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.code];
+  // To the sides, the arrows belong to the volume controls.
+  if ($('screen').hidden || !way || (e.target instanceof HTMLInputElement && e.code !== 'ArrowDown' && e.code !== 'ArrowUp')) return;
   const buttons = [...document.querySelectorAll<HTMLButtonElement>('#screen button')];
-  const next = buttons.indexOf(document.activeElement as HTMLButtonElement) + (e.code === 'ArrowDown' ? 1 : -1);
-  buttons[(next + buttons.length) % buttons.length]?.focus();
+  const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  buttons[at < 0 ? 0 : (at + way + buttons.length) % buttons.length]?.focus();
   cue('tick', 0.8, 0.4);
 });
 
@@ -544,12 +576,46 @@ export const Screens = {
     onSettings(setSetting);
   },
 
-  pause(save: Save, fightingBoss: boolean, resume: () => void, quit: () => void, setSetting: SetSetting): void {
+  /** One of up to three cards, with the mouse, the arrows or the numbers. */
+  cards(phase: number, offer: Card[], choose: (card: CardName) => void): void {
+    const openAt = performance.now() + CARDS_DEAF_MS;
+    let chosen = false;
+    const pick = (i: number) => {
+      if (chosen || !offer[i] || performance.now() < openAt) return;
+      chosen = true;
+      window.removeEventListener('keydown', byNumber);
+      cue('click');
+      choose(offer[i].name);
+    };
+    const byNumber = (e: KeyboardEvent) => pick(['Digit1', 'Digit2', 'Digit3'].indexOf(e.code.replace('Numpad', 'Digit')));
+    show(
+      'cards',
+      `<h1>Escolha uma carta</h1>
+      <p>Ela vale até o fim da partida. Depois começa a fase ${phase}.</p>
+      <div class="hand">${offer
+        .map(({ name, level, most }, i) => {
+          const { title, effect } = CARD_TEXT[name];
+          const pips = Array.from({ length: most }, (_, n) => `<i class="${n < level ? 'done' : n === level ? 'next' : ''}"></i>`).join('');
+          return `<button class="card" data-card="${i}"><img src="${CARD_ART[`./assets/cards/${name}.webp`]}" alt=""><strong>${title}</strong><span>${effect}</span>
+          <div class="row"><div class="pips" title="Nível ${level + 1} de ${most}">${pips}</div><kbd>${i + 1}</kbd></div></button>`;
+        })
+        .join('')}</div>`,
+      {},
+    );
+    document.querySelectorAll<HTMLElement>('.card').forEach((el, i) => {
+      el.addEventListener('pointerenter', () => cue('tick', 0.8, 0.4));
+      el.addEventListener('click', () => pick(i));
+    });
+    window.addEventListener('keydown', byNumber);
+  },
+
+  pause(save: Save, fightingBoss: boolean, cards: { name: CardName; level: number }[], resume: () => void, quit: () => void, setSetting: SetSetting): void {
     show(
       'pause',
       `<h1>Pausado</h1>
       <nav><button class="primary" id="resume">Continuar</button><button id="quit">Encerrar partida</button></nav>
       <p>Encerrar conta como fim de jogo para o ranking.${fightingBoss ? '<br>Os pontos desta luta só valem se você matar o chefão.' : ''}</p>
+      ${cards.length === 0 ? '' : `<ul class="taken">${cards.map(({ name, level }) => `<li title="${CARD_TEXT[name].effect}"><img src="${CARD_ART[`./assets/cards/${name}.webp`]}" alt="">${CARD_TEXT[name].title}${level > 1 ? ` <b>x${level}</b>` : ''}</li>`).join('')}</ul>`}
       ${settings(save)}`,
       { resume, quit },
     );

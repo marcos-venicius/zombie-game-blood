@@ -6,12 +6,12 @@ import { Input } from './input';
 import { loadAssets } from './render/models';
 import { View } from './render/view';
 import { Sound } from './sound';
-import { loadRules, type Line, type Progress, type Point, type Sim, type State } from './sim';
+import { loadRules, takenCards, type Line, type Progress, type Point, type Sim, type State } from './sim';
 import { loadSave, writeSave, type SavedMatch } from './storage';
 import { Hud, onCue, Screens, showCrash, type Settings } from './ui';
 import wasmUrl from './zombie.wasm?url';
 
-type Mode = 'menu' | 'playing' | 'paused' | 'ending' | 'over';
+type Mode = 'menu' | 'playing' | 'choosing' | 'paused' | 'ending' | 'over';
 
 const PHASE_BREAK = 2.4;
 /** The match stands still while the soldier falls and the camera goes to them. */
@@ -51,9 +51,13 @@ let accumulator = 0;
 /** Choosing where a wall of fire goes, after F. `from` is where the button went down, until it is released. */
 let drawing: { from: Point | null } | null = null;
 let unsaved = 0;
-/** Makes the map of the current phase. */
+/** Makes the map of the current phase, and the cards offered before it. */
 let seed = 0;
+/** The same for the next one, drawn as soon as a phase is cleared. */
+let nextSeed = randomSeed();
 let lastFrame = performance.now();
+/** A phase is ready, but its card was not chosen yet. */
+let choosing = false;
 /** What the player had when the fight with the boss began. Only killing it makes the rest count. */
 let beforeBoss: Progress | null = null;
 
@@ -70,25 +74,27 @@ else newMatch();
 showMenu();
 window.addEventListener('resize', () => view.resize());
 window.addEventListener('pagehide', () => {
-  if (mode === 'playing' || mode === 'paused' || mode === 'ending') keepPending();
+  if (mode !== 'menu' && mode !== 'over') keepPending();
 });
 requestAnimationFrame(frame);
 
 function newMatch(): void {
   sim?.free();
   seed = randomSeed();
+  choosing = false;
   sim = rules.newMatch(1, seed);
   showPhase();
 }
 
 function continueMatch(match: SavedMatch): void {
   seed = match.seed;
+  choosing = match.choosing;
   sim = rules.newMatch(match.phase, seed, match);
   showPhase();
 }
 
 function enterPhase(phase: number): void {
-  seed = randomSeed();
+  seed = nextSeed;
   sim.enterPhase(phase, seed);
   showPhase();
   playMatchMusic();
@@ -100,6 +106,31 @@ function showPhase(): void {
   view.load(state, sim.blocks());
   accumulator = 0;
   drawing = null;
+}
+
+/** The next phase waits behind the cards. Without any left to take, it just starts. */
+function chooseCard(): void {
+  const offer = rules.offer(state.phase, state.cards, seed);
+  if (offer.length === 0) return startPhase();
+  mode = 'choosing';
+  hud.show(false);
+  Screens.cards(state.phase, offer, (card) => {
+    sim.takeCard(card);
+    state = sim.state();
+    // The card stays even if the boss wins this try.
+    beforeBoss = state.boss && progress(state);
+    startPhase();
+  });
+}
+
+function startPhase(): void {
+  choosing = false;
+  input.reset();
+  mode = 'playing';
+  keepPending();
+  Screens.hide();
+  hud.show(true);
+  hud.phase(state);
 }
 
 /** Dead in the fight with the boss: the same fight again, with full health and nothing of the last try. */
@@ -114,8 +145,8 @@ function retryBoss(from: Progress): void {
   hud.phase(state, true);
 }
 
-function progress({ hp, bombCooldown, score, kills, rankedKills, phaseKills, medkits, medkitIn, fury, minigunsTaken, minigun, fuel, fuelIn }: Progress): Progress {
-  return { hp, bombCooldown, score, kills, rankedKills, phaseKills, medkits, medkitIn, fury, minigunsTaken, minigun, fuel, fuelIn };
+function progress({ hp, bombCooldown, score, kills, rankedKills, phaseKills, medkits, medkitIn, fury, minigunsTaken, minigun, fuel, fuelIn, cards }: Progress): Progress {
+  return { hp, bombCooldown, score, kills, rankedKills, phaseKills, medkits, medkitIn, fury, minigunsTaken, minigun, fuel, fuelIn, cards };
 }
 
 /** What counts if the match stops now. */
@@ -130,8 +161,8 @@ function keepPending(): void {
   // Between phases, the match goes on from the next one.
   save.pending =
     state.status === 'cleared'
-      ? { ...totals, phase: state.phase + 1, seed: randomSeed(), phaseKills: 0 }
-      : { ...totals, phase: state.phase, seed };
+      ? { ...totals, phase: state.phase + 1, seed: nextSeed, phaseKills: 0, choosing: true }
+      : { ...totals, phase: state.phase, seed, choosing };
   unsaved = 0;
   writeSave(save);
 }
@@ -161,12 +192,8 @@ function play(): void {
 function start(): void {
   sound.setPaused(false);
   playMatchMusic();
-  input.reset();
-  mode = 'playing';
-  keepPending();
-  Screens.hide();
-  hud.show(true);
-  hud.phase(state);
+  if (choosing) chooseCard();
+  else startPhase();
 }
 
 function togglePause(): void {
@@ -181,7 +208,7 @@ function pause(): void {
   input.reset();
   drawing = null;
   sound.setPaused(true);
-  Screens.pause(save, !!state.boss && state.status === 'running', resume, endMatch, setSetting);
+  Screens.pause(save, !!state.boss && state.status === 'running', takenCards(state.cards), resume, endMatch, setSetting);
 }
 
 function resume(): void {
@@ -241,6 +268,7 @@ function step(): void {
   state = sim.state();
 
   if (wasRunning && state.status === 'cleared') {
+    nextSeed = randomSeed();
     keepPending();
     breakLeft = PHASE_BREAK;
     hud.banner(state.boss ? 'Chefão derrotado' : `Fase ${state.phase} concluída`, PHASE_BREAK * 1000 - 300);
@@ -283,14 +311,16 @@ function advance(now: number): void {
       accumulator -= config.step;
     }
     if (state.status === 'cleared' && breakLeft <= 0) {
+      choosing = true;
       enterPhase(state.phase + 1);
       keepPending();
-      hud.phase(state);
+      chooseCard();
     }
   }
   unsaved += dt;
   if (mode === 'playing' && unsaved >= SAVE_EVERY) keepPending();
-  const events = sim.takeEvents();
+  // While a card is chosen, what the new phase has to say waits. Its boss would roar to nobody.
+  const events = mode === 'choosing' ? [] : sim.takeEvents();
   if (events.some((e) => e.type === 'hurt')) hud.hurt();
   if (state.status !== 'running') drawing = null;
   const cursor = drawing && view.pick(input.mouse.x, input.mouse.y, 0);
@@ -304,6 +334,7 @@ function advance(now: number): void {
   if (canvas.dataset.aim !== aim) canvas.dataset.aim = aim;
   for (const e of events) if (e.type === 'pickup' || e.type === 'heal') hud.medkit(e.type, view.project(e.x, e.z));
     else if (e.type === 'fuel') hud.fuelTaken(view.project(e.x, e.z));
+    else if (e.type === 'mended') hud.mended(e.life, view.project(e.x, e.z));
     else if (e.type === 'landed') hud.banner('Metralhadora liberada', 1500, 'prize');
   const kill = events.filter((e) => e.type === 'kill').pop();
   if (kill && state.score > scoreBefore) hud.pop(view.project(kill.x, kill.z), state.score - scoreBefore);
@@ -324,6 +355,9 @@ if (import.meta.env.DEV) {
     },
     view,
     sound,
-    jump: enterPhase,
+    jump(phase: number) {
+      nextSeed = randomSeed();
+      enterPhase(phase);
+    },
   };
 }

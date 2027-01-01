@@ -93,8 +93,7 @@ export class Flames {
     this.count = 0;
   }
 
-  /** `seconds` is how long a wall burns in all. */
-  wall({ from, to, timeLeft }: Wall, seconds: number): void {
+  wall({ from, to, timeLeft, seconds }: Wall): void {
     const dx = to.x - from.x;
     const dz = to.z - from.z;
     const length = Math.hypot(dx, dz);

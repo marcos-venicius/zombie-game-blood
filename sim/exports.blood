@@ -29,25 +29,50 @@ pub fn game_enter_phase(game: u64, phase: u32, seed: u32) -> u32 {
 
 /// Puts a match saved by the browser back where it was. Called right after game_new, with the saved phase and seed.
 @export("game_restore")
-pub fn game_restore(game: u64, hp: f64, bomb_cooldown: f64, score: f64, kills: u32, ranked_kills: u32, phase_kills: u32, medkits: u32, medkit_in: f64, fury: f64, miniguns_taken: u32, minigun: u32, fuel: u32, fuel_in: f64) -> u32 {
+pub fn game_restore(game: u64, hp: f64, bomb_cooldown: f64, score: f64, kills: u32, ranked_kills: u32, phase_kills: u32, medkits: u32, medkit_in: f64, fury: f64, miniguns_taken: u32, minigun: u32, fuel: u32, fuel_in: f64, cards: u32) -> u32 {
     with_sim(game, { mut s =>
+        let kept = Totals { cards: valid_cards(cards) }
         s.totals = Totals {
+            cards: kept.cards
             hp: hp.min(PLAYER_HP)
             score: score.to_u64()
             kills
             ranked_kills
-            bomb_cooldown: bomb_cooldown.min(BOMB_COOLDOWN)
+            bomb_cooldown: bomb_cooldown.min(kept.bomb_recharge())
             medkits: std.num.min(medkits, MEDKITS_CARRIED)
             medkit_in: medkit_in.min(MEDKIT_EVERY)
             fury
             miniguns_taken
-            minigun: std.num.min(minigun, MINIGUN_SHOTS)
-            fuel: std.num.min(fuel, FUEL_CARRIED)
+            minigun: std.num.min(minigun, kept.minigun_shots())
+            fuel: std.num.min(fuel, kept.fuel_carried())
             fuel_in: fuel_in.min(FUEL_EVERY)
         }
         s.phase_kills = phase_kills
         1
     })
+}
+
+/// Takes a card, by its place in CARDS.
+@export("game_take_card")
+pub fn game_take_card(game: u64, card: u32) -> u32 {
+    if card.to_u64() >= CARDS.len() { return 0 }
+    with_sim(game, { mut s =>
+        s.take_card(CARDS[card.to_u64()])
+        1
+    })
+}
+
+/// Rows with the cards to choose from: which one, how many times it was taken, and how many it can be.
+@export("game_card_offer")
+pub fn game_card_offer(phase: u32, cards: u32, seed: u32, mut out: [f64]) -> u32 {
+    let at: u64 = 0
+    for card in offer(phase, cards, seed) {
+        out[at] = card.index().to_f64()
+        out[at + 1] = card_level(cards, card).to_f64()
+        out[at + 2] = card.most().to_f64()
+        at += 3
+    }
+    (at / 3).to_u32()
 }
 
 @export("game_step")
@@ -83,7 +108,7 @@ pub fn game_state(game: u64, mut out: [f64]) -> u32 {
             boss_left = boss.hp
             boss_at = boss.body.at()
         }
-        let row: [f64; 40] = [
+        let row: [f64; 44] = [
             s.phase.to_f64(), status, s.held, s.hold_seconds, if s.in_zone { 1.0 } else { 0.0 }, s.totals.bomb_cooldown,
             s.totals.hp, s.totals.score.to_f64(), s.totals.kills.to_f64(), s.totals.ranked_kills.to_f64(), s.phases_cleared().to_f64(),
             s.player.body.x, s.player.body.z, s.player.before.x, s.player.before.z, s.player.yaw,
@@ -93,7 +118,8 @@ pub fn game_state(game: u64, mut out: [f64]) -> u32 {
             s.totals.fuel.to_f64(), s.totals.fuel_in,
             s.map.rows.to_f64(),
             if s.boss_hp > 0.0 { 1.0 } else { 0.0 }, boss_left, s.boss_hp, boss_at.x, boss_at.z,
-            s.totals.streak.to_f64(), s.totals.multiplier().to_f64(), (s.totals.streak_left / STREAK_SECONDS).min(1.0),
+            s.totals.streak.to_f64(), s.totals.multiplier().to_f64(), (s.totals.streak_left / s.totals.streak_seconds()).min(1.0),
+            s.totals.cards.to_f64(), s.totals.bomb_recharge(), s.totals.fuel_carried().to_f64(), s.totals.minigun_shots().to_f64(),
         ]
         for i in 0..row.len() { out[i] = row[i] }
         1
@@ -236,15 +262,16 @@ pub fn game_walls(game: u64, mut out: [f32]) -> u32 {
     with_sim(game, { mut s =>
         let at: u64 = 0
         for w in s.walls {
-            if at + 5 > out.len() { break }
+            if at + 6 > out.len() { break }
             out[at] = w.line.from.x.to_f32()
             out[at + 1] = w.line.from.z.to_f32()
             out[at + 2] = w.line.to.x.to_f32()
             out[at + 3] = w.line.to.z.to_f32()
             out[at + 4] = w.time_left.to_f32()
-            at += 5
+            out[at + 5] = w.seconds.to_f32()
+            at += 6
         }
-        (at / 5).to_u32()
+        (at / 6).to_u32()
     })
 }
 
@@ -327,6 +354,7 @@ pub fn game_events(game: u64, mut out: [f32]) -> u32 {
                 .Splash(p) => (16.0f32, p, 0.0f64, 0.0f64)
                 .PortalOpened(p) => (17.0f32, p, 0.0f64, 0.0f64)
                 .Burst(p) => (18.0f32, p, 0.0f64, 0.0f64)
+                .Mended(p, life) => (19.0f32, p, life, 0.0f64)
             }
             out[at] = kind
             out[at + 1] = p.x.to_f32()
@@ -348,12 +376,12 @@ pub fn game_config(mut out: [f64]) -> u32 {
     let tank = Kind.Tank.spec()
     let boss = Kind.Boss.spec()
     let bloater = Kind.Bloater.spec()
-    let row: [f64; 34] = [
-        STEP, PLAYER_RADIUS, PLAYER_HEIGHT, PLAYER_HP, GUN_HEIGHT, BOMB_COOLDOWN, BOMB_DELAY, BOMB_RADIUS, ZONE_RADIUS,
+    let row: [f64; 31] = [
+        STEP, PLAYER_RADIUS, PLAYER_HEIGHT, PLAYER_HP, GUN_HEIGHT, BOMB_DELAY, BOMB_RADIUS, ZONE_RADIUS,
         MAX_ALIVE.to_f64(), MAX_CORPSES.to_f64(), CORPSE_SECONDS, EVAPORATE_SECONDS,
         common.radius, common.height, runner.radius, runner.height, tank.radius, tank.height,
-        MEDKITS_CARRIED.to_f64(), MEDKIT_HEAL, MEDKIT_USE, MINIGUN_SHOTS.to_f64(),
-        FUEL_CARRIED.to_f64(), WALL_SHORTEST, WALL_LONGEST, WALL_SECONDS,
+        MEDKITS_CARRIED.to_f64(), MEDKIT_HEAL, MEDKIT_USE,
+        WALL_SHORTEST, WALL_LONGEST, WALL_SECONDS,
         boss.radius, boss.height, ACID_RADIUS, ACID_SECONDS,
         bloater.radius, bloater.height, BURST_RADIUS,
     ]
@@ -390,7 +418,9 @@ pub fn root(flag: u32) -> u32 {
         let rows: Vec<f32> = []
         let game = game_new(1, 1)
         let _ = game_enter_phase(game, 1, 1)
-        let _ = game_restore(game, 1.0, 0.0, 0.0, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0, 0.0)
+        let _ = game_restore(game, 1.0, 0.0, 0.0, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0, 0.0, 0)
+        let _ = game_take_card(game, 0)
+        let _ = game_card_offer(1, 0, 1, mut numbers)
         let _ = game_step(game, 0.0, 0.0, 0.0, 0.0, 0, 0, 0.0, 0.0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
         let _ = game_state(game, mut numbers)
         let _ = game_blocks(game, mut rows)

@@ -50,6 +50,9 @@ pub struct Bullet {
     /// From the minigun.
     heavy: bool = false
     travelled: f64 = 0.0
+    /// How many more zombies it goes through, and the ones it already did.
+    pierce: u32 = 0
+    passed: [u32; 2] = [0, 0]
 }
 
 @derive(Copy)
@@ -62,6 +65,8 @@ pub struct Bomb {
 pub struct Wall {
     line: Line
     time_left: f64
+    /// How long it burns in all.
+    seconds: f64 = WALL_SECONDS
 }
 
 /// Acid in the air. `from` is the boss's mouth, and `to` where it will land.
@@ -146,6 +151,8 @@ pub enum Event {
     Splash(Point)
     PortalOpened(Point)
     Burst(Point)
+    /// Life won back by the kills, and how much.
+    Mended(Point, f64)
 }
 
 /// Match totals, carried from one phase to the next.
@@ -170,7 +177,17 @@ pub struct Totals {
     /// Kills in a row, and the seconds left to get the next one.
     streak: u32 = 0
     streak_left: f64 = 0.0
+    /// Chosen between the phases. See cards.blood.
+    cards: u32 = 0
 }
+
+/// How many times a card was taken.
+pub fn Totals.card(t: Totals, card: Card) -> f64 { card_level(t.cards, card).to_f64() }
+
+pub fn Totals.bomb_recharge(t: Totals) -> f64 { BOMB_COOLDOWN - t.card(.Bomber) * CARD_BOMB_SECONDS }
+pub fn Totals.fuel_carried(t: Totals) -> u32 { FUEL_CARRIED + card_level(t.cards, .Tank) }
+pub fn Totals.minigun_shots(t: Totals) -> u32 { MINIGUN_SHOTS + card_level(t.cards, .Barrel) * CARD_MINIGUN_SHOTS }
+pub fn Totals.streak_seconds(t: Totals) -> f64 { STREAK_SECONDS + t.card(.Rhythm) * CARD_STREAK_SECONDS }
 
 /// Kills that fill the fury bar.
 pub fn Totals.fury_needed(t: Totals) -> u32 { FURY_FIRST + std.num.min(t.miniguns_taken, 1000) * FURY_MORE }
@@ -273,6 +290,13 @@ pub fn Sim.new(phase: u32, seed: u32, totals: Totals) -> Sim {
     s
 }
 
+/// Takes one of the cards. The spare tank comes full.
+pub fn Sim.take_card(mut s: Sim, card: Card) {
+    let before = s.totals.cards
+    s.totals.cards = with_card(before, card)
+    if s.totals.cards != before && card == .Tank { s.totals.fuel += 1 }
+}
+
 pub fn Sim.step(mut s: Sim, input: Input) {
     s.tick += 1
     if s.status != .Dead {
@@ -353,7 +377,7 @@ fn Sim.put(mut s: Sim, kind: Kind, spot: Point) {
 
 fn move_player(mut s: Sim, input: Input) {
     let length = length2(input.move_x, input.move_z)
-    let scale = if length > 0.0 { PLAYER_SPEED * (if s.totals.minigun > 0 { MINIGUN_WALK } else { 1.0 }) / length.max(1.0) } else { 0.0 }
+    let scale = if length > 0.0 { PLAYER_SPEED * (1.0 + s.totals.card(.Boots) * CARD_SPEED) * (if s.totals.minigun > 0 { MINIGUN_WALK } else { 1.0 }) / length.max(1.0) } else { 0.0 }
     s.player.body.vx = input.move_x * scale
     s.player.body.vz = input.move_z * scale
     let ax = input.aim.x - s.player.body.x
@@ -372,12 +396,12 @@ fn shoot(mut s: Sim, input: Input) {
     let heavy = s.totals.minigun > 0
     let (rate, spread, damage) = if heavy { (MINIGUN_SHOTS_PER_SECOND, MINIGUN_SPREAD, MINIGUN_DAMAGE) } else { (SHOTS_PER_SECOND, BULLET_SPREAD, BULLET_DAMAGE) }
     // Added, not set, so a rate that doesn't fit whole steps still comes out right.
-    s.shot_in += 1.0 / rate
+    s.shot_in += 1.0 / (rate * (1.0 + s.totals.card(.Trigger) * CARD_FIRE_RATE))
     let angle = s.player.yaw + (s.rng.next() * 2.0 - 1.0) * spread
     let at = s.player.body.at()
     let dx = angle.sin()
     let dz = angle.cos()
-    s.bullets.push(Bullet { at, dx, dz, damage, heavy })
+    s.bullets.push(Bullet { at, dx, dz, damage, heavy, pierce: card_level(s.totals.cards, .Piercing) })
     s.events.push(.Shot(at, Point { x: dx, z: dz }, heavy))
     if !heavy { return }
     s.totals.minigun -= 1
@@ -389,7 +413,7 @@ fn throw_bomb(mut s: Sim, input: Input) {
     let .Some(p) = input.bomb else { return }
     if s.totals.bomb_cooldown > 0.0 { return }
     s.bombs.push(Bomb { at: s.map.inside(p), time_left: BOMB_DELAY })
-    s.totals.bomb_cooldown = BOMB_COOLDOWN
+    s.totals.bomb_cooldown = s.totals.bomb_recharge()
 }
 
 fn light_wall(mut s: Sim, input: Input) {
@@ -449,28 +473,36 @@ fn move_bullets(mut s: Sim) {
     while i > 0 {
         i -= 1
         let b = s.bullets[i]
-        let reach = s.map.cast(b.at, b.dx, b.dz, distance)
-        let hit = reach < distance
-        let target: Option<u64> = .None
-        for j in 0..s.zombies.len() {
-            let .Some(d) = s.zombies[j].body.cast(b.at, b.dx, b.dz) else { continue }
-            if d > reach { continue }
-            reach = d
-            target = .Some(j)
-            hit = true
-        }
-        if hit {
-            s.events.push(.Impact(Point { x: b.at.x + b.dx * reach, z: b.at.z + b.dz * reach }, target is .Some(_)))
-            if target is .Some(j) {
-                let push = s.zombies[j].kind.spec().knockback
-                let amount = if b.heavy && s.zombies[j].kind == .Boss { b.damage * BOSS_ARMOR } else { b.damage }
-                damage(mut s, j, amount, b.dx * push, b.dz * push, 1.5)
+        let wall = s.map.cast(b.at, b.dx, b.dz, distance)
+        let spent = false
+        // From the nearest on, until something stops it.
+        while !spent {
+            let reach = wall
+            let target: Option<u64> = .None
+            for j in 0..s.zombies.len() {
+                let .Some(d) = s.zombies[j].body.cast(b.at, b.dx, b.dz) else { continue }
+                if d > reach || s.zombies[j].id == b.passed[0] || s.zombies[j].id == b.passed[1] { continue }
+                reach = d
+                target = .Some(j)
             }
+            let .Some(j) = target else {
+                spent = wall < distance
+                if spent { s.events.push(.Impact(Point { x: b.at.x + b.dx * wall, z: b.at.z + b.dz * wall }, false)) }
+                break
+            }
+            s.events.push(.Impact(Point { x: b.at.x + b.dx * reach, z: b.at.z + b.dz * reach }, true))
+            if b.pierce == 0 { spent = true } else {
+                b.pierce -= 1
+                b.passed = [s.zombies[j].id, b.passed[0]]
+            }
+            let push = s.zombies[j].kind.spec().knockback
+            let amount = if b.heavy && s.zombies[j].kind == .Boss { b.damage * BOSS_ARMOR } else { b.damage }
+            damage(mut s, j, amount, b.dx * push, b.dz * push, 1.5)
         }
         b.at = Point { x: b.at.x + b.dx * distance, z: b.at.z + b.dz * distance }
         b.travelled += distance
         s.bullets[i] = b
-        if hit || b.travelled >= BULLET_RANGE { let _ = try s.bullets.swap_remove(i) }
+        if spent || b.travelled >= BULLET_RANGE { let _ = try s.bullets.swap_remove(i) }
     }
 }
 
@@ -484,6 +516,22 @@ fn drop_bombs(mut s: Sim) {
         let _ = try s.bombs.swap_remove(i)
         s.events.push(.Explosion(bomb.at))
         explode(mut s, bomb.at)
+        if s.totals.card(.Napalm) > 0.0 { set_ground_on_fire(mut s, bomb.at) }
+    }
+}
+
+/// Three uneven lines of fire through the crater.
+fn set_ground_on_fire(mut s: Sim, at: Point) {
+    let turn = s.rng.next() * std.f64.PI
+    for i in 0..3u64 {
+        let angle = turn + (i.to_f64() + s.rng.next() * 0.5) * std.f64.PI / 3.0
+        let one = BOMB_RADIUS * (0.45 + s.rng.next() * 0.35)
+        let other = BOMB_RADIUS * (0.45 + s.rng.next() * 0.35)
+        let line = Line {
+            from: s.map.inside(Point { x: at.x - angle.sin() * one, z: at.z - angle.cos() * one })
+            to: s.map.inside(Point { x: at.x + angle.sin() * other, z: at.z + angle.cos() * other })
+        }
+        s.walls.push(Wall { line, time_left: NAPALM_SECONDS, seconds: NAPALM_SECONDS })
     }
 }
 
@@ -514,11 +562,16 @@ fn damage(mut s: Sim, i: u64, amount: f64, push_x: f64, push_z: f64, lift: f64) 
     if s.zombies[i].kind == .Bloater { set_off(mut s, i) } else { kill(mut s, i, lift) }
     s.totals.kills += 1
     s.totals.streak += 1
-    s.totals.streak_left = s.totals.streak_left.max(STREAK_SECONDS)
+    s.totals.streak_left = s.totals.streak_left.max(s.totals.streak_seconds())
     s.totals.score += points * s.totals.multiplier().to_u64()
     if s.phase_kills < RANKED_KILLS_PER_PHASE { s.totals.ranked_kills += 1 }
     s.phase_kills += 1
     s.since_kill = 0.0
+    let mend = s.totals.card(.ColdBlood) * COLD_BLOOD_HEAL
+    if mend > 0.0 && s.status == .Running && s.totals.kills % COLD_BLOOD_KILLS == 0 && s.totals.hp < PLAYER_HP {
+        s.totals.hp = (s.totals.hp + mend).min(PLAYER_HP)
+        s.events.push(.Mended(s.player.body.at(), mend))
+    }
     if s.totals.minigun == 0 { s.totals.fury = (s.totals.fury + 1.0).min(s.totals.fury_needed().to_f64()) }
 }
 
@@ -680,7 +733,7 @@ fn count_streak(mut s: Sim) {
 
 fn hurt_player(mut s: Sim, amount: f64) {
     s.grace_left = HIT_GRACE
-    s.totals.hp = (s.totals.hp - amount).max(0.0)
+    s.totals.hp = (s.totals.hp - amount * (1.0 - s.totals.card(.Vest) * CARD_ARMOR)).max(0.0)
     s.events.push(.Hurt)
     if s.totals.hp > 0.0 { return }
     s.status = .Dead
@@ -723,6 +776,7 @@ fn spit(mut s: Sim) {
 }
 
 fn move_acid(mut s: Sim) {
+    let harm = if s.totals.card(.RubberBoots) > 0.0 { RUBBER_ACID } else { 1.0 }
     let player = s.player.body.at()
     let i = s.spits.len()
     while i > 0 {
@@ -736,7 +790,7 @@ fn move_acid(mut s: Sim) {
         if s.status != .Running || s.grace_left > 0.0 || drop.to.distance(player) > ACID_RADIUS { continue }
         lose_rhythm(mut s)
         s.acid_in = ACID_EVERY
-        hurt_player(mut s, ACID_SPLASH)
+        hurt_player(mut s, ACID_SPLASH * harm)
     }
     for j in 0..s.puddles.len() { s.puddles[j].time_left -= STEP }
     s.puddles.retain { p => p.time_left > 0.0 }
@@ -745,7 +799,7 @@ fn move_acid(mut s: Sim) {
     for p in s.puddles {
         if p.at.distance(player) > p.radius { continue }
         s.acid_in = ACID_EVERY
-        hurt_player(mut s, ACID_DAMAGE)
+        hurt_player(mut s, ACID_DAMAGE * harm)
         return
     }
 }
@@ -937,7 +991,7 @@ fn update_minigun(mut s: Sim) {
             s.minigun_drop = .None
             s.totals.fury = 0.0
             s.totals.miniguns_taken += 1
-            s.totals.minigun = MINIGUN_SHOTS
+            s.totals.minigun = s.totals.minigun_shots()
             s.events.push(.MinigunTaken(drop.at))
         } else if drop.time_left <= 0.0 {
             s.minigun_drop = .None
@@ -956,7 +1010,7 @@ fn update_fuel(mut s: Sim) {
         let drop = waiting
         drop.time_left -= STEP
         s.fuel_drop = .Some(drop)
-        if s.totals.fuel < FUEL_CARRIED && drop.at.distance(s.player.body.at()) <= PICKUP_REACH {
+        if s.totals.fuel < s.totals.fuel_carried() && drop.at.distance(s.player.body.at()) <= PICKUP_REACH {
             s.fuel_drop = .None
             s.totals.fuel += 1
             s.events.push(.FuelTaken(drop.at))

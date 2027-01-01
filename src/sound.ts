@@ -252,6 +252,7 @@ export class Sound {
       else if (e.type === 'roar' || e.type === 'spat' || e.type === 'splash') this.play(e.type, this.from(player, e, e.type === 'roar' ? 60 : 24));
       // Heard from afar, to know which side they come from.
       else if (e.type === 'portal') this.play('portal', this.from(player, e, 60));
+      else if (e.type === 'mended') this.play('heal', undefined, 1.3);
       else if (e.type === 'burst') this.play('burst', this.from(player, e, 28), 0.9 + Math.random() * 0.2);
       // It falls in pieces, and the burst already sounds like it.
       else if (e.type === 'kill' && e.kind === 'bloater') continue;

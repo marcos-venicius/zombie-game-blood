@@ -7,7 +7,7 @@
 - [x] **2. Zumbi que explode:** inchado, lento e esverdeado, a partir da fase 4. Explode ao morrer ou ao encostar no jogador, num
   raio de 3 m: machuca o jogador e mata os zumbis comuns em volta. Deixa uma poça de ácido por 4 s, menor que a do chefão. Um
   inchado pode detonar outro.
-- [ ] **3. Cartas entre as fases:** escolhe 1 de 3, e ela vale até o fim da partida. As fases altas ficam mais duras para compensar.
+- [x] **3. Cartas entre as fases:** escolhe 1 de 3, e ela vale até o fim da partida. As fases altas ficam mais duras para compensar.
 - [ ] **4. Chefões diferentes, com falas** em voz grave de monstro. Eles se revezam a cada 5 fases, e "Falas" no menu também os desliga.
 
 ### Cartas

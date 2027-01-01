@@ -1,0 +1,84 @@
+// The cards the player chooses between phases. They last until the end of the match.
+namespace zombie
+
+@derive(Copy, Eq, Show)
+pub enum Card {
+    /// The rifle and the minigun go through one more zombie.
+    Piercing
+    Trigger
+    Bomber
+    /// The bomb leaves fire on the ground.
+    Napalm
+    Boots
+    Vest
+    /// Life back every so many kills.
+    ColdBlood
+    Tank
+    Barrel
+    RubberBoots
+    Rhythm
+}
+
+/// In the order the browser knows them by.
+pub const CARDS: [Card; 11] = [.Piercing, .Trigger, .Bomber, .Napalm, .Boots, .Vest, .ColdBlood, .Tank, .Barrel, .RubberBoots, .Rhythm]
+pub const CARDS_OFFERED: u64 = 3
+
+pub fn Card.index(c: Card) -> u32 {
+    let at: u32 = 0
+    for one in CARDS {
+        if one == c { return at }
+        at += 1
+    }
+    at
+}
+
+/// How many times each can be taken, at most 3.
+pub fn Card.most(c: Card) -> u32 {
+    match c {
+        .Piercing => 2
+        .Trigger => 3
+        .Bomber => 3
+        .Napalm => 1
+        .Boots => 3
+        .Vest => 3
+        .ColdBlood => 2
+        .Tank => 2
+        .Barrel => 3
+        .RubberBoots => 1
+        .Rhythm => 2
+    }
+}
+
+/// How many times a card was taken. All the cards of a match fit one number, two bits each, in the order of CARDS.
+pub fn card_level(cards: u32, card: Card) -> u32 { (cards >> (card.index() * 2)) & 3 }
+
+/// Takes a card once more, if it can be.
+pub fn with_card(cards: u32, card: Card) -> u32 {
+    if card_level(cards, card) >= card.most() { return cards }
+    cards + (1u32 << (card.index() * 2))
+}
+
+/// The same number without anything that could not have been taken.
+pub fn valid_cards(cards: u32) -> u32 {
+    let valid: u32 = 0
+    for card in CARDS { valid = valid | (std.num.min<u32>(card_level(cards, card), card.most()) << (card.index() * 2)) }
+    valid
+}
+
+/// What to choose from before a phase. The same seed offers the same, so closing the page doesn't change the luck.
+pub fn offer(phase: u32, cards: u32, seed: u32) -> Vec<Card> {
+    let left: Vec<Card> = []
+    for card in CARDS {
+        // There is no acid before the first bloater.
+        if card == .RubberBoots && phase < BLOATER_FIRST_PHASE { continue }
+        if card_level(cards, card) < card.most() { left.push(card) }
+    }
+    let rng = Rng { state: seed ^ 0x2545f491 }
+    let offered: Vec<Card> = []
+    while offered.len() < CARDS_OFFERED && left.len() > 0 {
+        let i = (rng.next() * left.len().to_f64()).to_u64()
+        offered.push(left[i])
+        let _ = try left.remove(i)
+    }
+    offered
+}

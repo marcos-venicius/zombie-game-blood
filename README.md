@@ -57,6 +57,10 @@ A cada cinco fases não há X: há um **chefão**, e só se passa matando ele.
 - **Inchado:** aparece a partir da fase 4, lento e esverdeado. Explode um instante depois de morrer ou de encostar em você, num raio de
   3 metros: mata os zumbis comuns em volta, machuca você se estiver perto e deixa uma poça de ácido por 4 segundos. Um pode detonar
   o outro. Matar de longe, no meio da horda, rende pontos por todos.
+- **Cartas:** entre uma fase e outra você escolhe 1 de 3 cartas, com o mouse ou as teclas 1, 2 e 3. Elas valem até o fim da partida,
+  e quase todas podem ser pegas mais de uma vez: tiro que atravessa, tiro mais rápido, bomba mais rápida, napalm, corrida, colete,
+  vida por mortes, mais galões, metralhadora maior, proteção contra ácido e sequência mais longa. Para compensar, os zumbis das
+  fases altas têm mais vida. Pausar mostra as que você tem.
 - **Portais:** de tempos em tempos, dois rombos se abrem nas paredes dos prédios, de preferência do lado oposto ao da horda, e saem
   zumbis deles mesmo com a fase cheia. Ficar sem matar ninguém faz os próximos abrirem bem mais rápido. Na luta do chefão não há portais.
 - **Chefão:** a última fase de cada nível (5, 10, 15...) não tem zona para segurar. O chefão bate como os outros zumbis,

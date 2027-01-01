@@ -7,6 +7,8 @@ export interface SavedMatch extends Progress {
   phase: number;
   seed: number;
   phasesCleared: number;
+  /** The card for this phase was not chosen yet. */
+  choosing: boolean;
 }
 
 export interface Save {
@@ -47,6 +49,8 @@ const readMatch = (raw: any): SavedMatch => ({
   fuel: count(raw.fuel),
   // Matches saved before the fuel existed wait for the first can like a new one.
   fuelIn: amount(raw.fuelIn ?? 25, 60),
+  cards: count(raw.cards),
+  choosing: raw.choosing === true,
 });
 
 export function loadSave(): Save {

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { loadRules, type SimInput } from '../src/sim';
+import { CARDS, loadRules, takenCards, type SimInput } from '../src/sim';
 
 // The rules have their own tests, in Blood. These check the bridge: that each number arrives in the right place.
 const rules = await loadRules(readFileSync(new URL('../src/zombie.wasm', import.meta.url)));
@@ -38,7 +38,7 @@ it('plays: moves, shoots, bombs and reports it all', () => {
 });
 
 it('continues a saved match on the same map', () => {
-  const saved = { hp: 42.5, bombCooldown: 3, score: 5_000_000_000, kills: 640, rankedKills: 500, phaseKills: 199, medkits: 2, medkitIn: 1.5, fury: 12.5, minigunsTaken: 2, minigun: 0, fuel: 1, fuelIn: 30 };
+  const saved = { hp: 42.5, bombCooldown: 3, score: 5_000_000_000, kills: 640, rankedKills: 500, phaseKills: 199, medkits: 2, medkitIn: 1.5, fury: 12.5, minigunsTaken: 2, minigun: 0, fuel: 1, fuelIn: 30, cards: 0 };
   const first = rules.newMatch(4, 77);
   const map = first.blocks();
   first.free();
@@ -56,7 +56,7 @@ it('continues a saved match on the same map', () => {
 });
 
 it('takes the totals to the next phase', () => {
-  const saved = { hp: 42.5, bombCooldown: 3, score: 90, kills: 9, rankedKills: 9, phaseKills: 9, medkits: 2, medkitIn: 12.5, fury: 7, minigunsTaken: 1, minigun: 5, fuel: 2, fuelIn: 9 };
+  const saved = { hp: 42.5, bombCooldown: 3, score: 90, kills: 9, rankedKills: 9, phaseKills: 9, medkits: 2, medkitIn: 12.5, fury: 7, minigunsTaken: 1, minigun: 5, fuel: 2, fuelIn: 9, cards: 0 };
   const sim = rules.newMatch(4, 77, saved);
   sim.enterPhase(6, 1);
   expect(sim.state()).toMatchObject({ ...saved, phaseKills: 0 });
@@ -64,7 +64,7 @@ it('takes the totals to the next phase', () => {
 });
 
 it('drops a minigun, hands it over and shoots with it', () => {
-  const full = { hp: 100, bombCooldown: 0, score: 0, kills: 0, rankedKills: 0, phaseKills: 0, medkits: 0, medkitIn: 20, fury: 55, minigunsTaken: 2, minigun: 0, fuel: 1, fuelIn: 30 };
+  const full = { hp: 100, bombCooldown: 0, score: 0, kills: 0, rankedKills: 0, phaseKills: 0, medkits: 0, medkitIn: 20, fury: 55, minigunsTaken: 2, minigun: 0, fuel: 1, fuelIn: 30, cards: 0 };
   const waiting = rules.newMatch(1, 7, full);
   waiting.step(still);
   expect(waiting.state()).toMatchObject({ fury: 55, furyNeeded: 55 });
@@ -82,7 +82,7 @@ it('drops a minigun, hands it over and shoots with it', () => {
 });
 
 it('finds fuel, lights a wall of fire and burns who touches it', () => {
-  const ready = { hp: 100, bombCooldown: 0, score: 0, kills: 0, rankedKills: 0, phaseKills: 0, medkits: 0, medkitIn: 20, fury: 0, minigunsTaken: 0, minigun: 0, fuel: 1, fuelIn: 0 };
+  const ready = { hp: 100, bombCooldown: 0, score: 0, kills: 0, rankedKills: 0, phaseKills: 0, medkits: 0, medkitIn: 20, fury: 0, minigunsTaken: 0, minigun: 0, fuel: 1, fuelIn: 0, cards: 0 };
   const sim = rules.newMatch(1, 7, ready);
   const { x, z } = sim.state().player;
   const line = { from: { x: x - 5, z: z - 3 }, to: { x: x + 5, z: z - 4 } };
@@ -177,4 +177,26 @@ it('brings a boss that spits acid', () => {
   }
   expect(puddle).toBeCloseTo(rules.config.acid.seconds, 1);
   expect([...seen]).toEqual(expect.arrayContaining(['spat', 'splash', 'hurt']));
+});
+
+it('offers cards, takes one and keeps it', () => {
+  expect(rules.offer(2, 0, 5)).toEqual(rules.offer(2, 0, 5));
+  const offer = rules.offer(2, 0, 5);
+  expect(offer).toHaveLength(3);
+  for (const card of offer) expect(CARDS).toContain(card.name);
+  const sim = rules.newMatch(2, 5);
+  expect(sim.state()).toMatchObject({ cards: 0, bombRecharge: 8, fuelCarried: 2, minigunShots: 300, fuel: 0 });
+  for (const card of ['bomber', 'tank', 'barrel', 'barrel', 'napalm', 'napalm'] as const) sim.takeCard(card);
+  const { cards, ...state } = sim.state();
+  expect(state).toMatchObject({ bombRecharge: 6.5, fuelCarried: 3, minigunShots: 500, fuel: 1 });
+  const taken = [{ name: 'bomber', level: 1 }, { name: 'napalm', level: 1 }, { name: 'tank', level: 1 }, { name: 'barrel', level: 2 }];
+  expect(takenCards(cards)).toEqual(taken);
+  const again = rules.newMatch(3, 5, { ...state, cards, fuel: 3, minigun: 450 });
+  expect(again.state()).toMatchObject({ cards, fuel: 3, minigun: 450 });
+  const all = Array.from({ length: 40 }, (_, seed) => rules.offer(9, cards, seed)).flat();
+  expect(all.find((card) => card.name === 'barrel')).toEqual({ name: 'barrel', level: 2, most: 3 });
+  expect(all.some((card) => card.name === 'napalm')).toBe(false);
+  again.step({ ...still, bomb: { x: 0, z: 0 } });
+  sim.free();
+  again.free();
 });
