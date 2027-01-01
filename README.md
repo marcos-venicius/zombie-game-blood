@@ -38,7 +38,7 @@ A cada cinco fases não há X: há um **chefão**, e só se passa matando ele.
 | <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> | mover |
 | <kbd>Mouse</kbd> | mirar |
 | <kbd>Botão esquerdo</kbd> | atirar (segure para rajada, a munição do rifle é infinita) |
-| <kbd>Botão direito</kbd> | soltar bomba |
+| <kbd>Botão direito</kbd> | soltar bomba (uma sirene avisa quando ela está pronta de novo) |
 | <kbd>E</kbd> | usar kit médico |
 | <kbd>F</kbd> | parede de fogo (segure o botão esquerdo, arraste e solte) |
 | <kbd>Esc</kbd> | pausar |
@@ -54,6 +54,7 @@ A cada cinco fases não há X: há um **chefão**, e só se passa matando ele.
   só que mais forte, e cospe ácido: um círculo no chão mostra onde vai cair, e a poça continua queimando por 6 segundos.
   Contêineres e carros entre vocês bloqueiam o cuspe. Com menos da metade da vida ele cospe mais vezes, três de cada vez.
   A parede de fogo e a metralhadora machucam, mas não resolvem a luta sozinhas.
+  Morrer nessa fase não encerra a partida: a luta recomeça com a vida cheia, e o que você ganhou na tentativa não conta.
 - **Mapas:** cada fase sorteia o tamanho, a proporção e a disposição: obstáculos espalhados, engarrafamento, pátio de
   contêineres, barricadas de lado a lado ou uma praça aberta. O lugar de onde você sai e o do X também mudam.
 - **Ranking:** fases concluídas e zumbis mortos dão PR. A partir da Prata, cada partida também custa PR, então dá para cair.

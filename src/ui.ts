@@ -57,8 +57,8 @@ export class Hud {
   }
 
   /** A phase begins: everything shows for a moment, then shrinks to the corners and leaves the view free. */
-  phase({ phase, boss }: State): void {
-    if (boss) this.banner(`Fase ${phase}: chefão`, 2200, 'boss');
+  phase({ phase, boss }: State, again = false): void {
+    if (boss) this.banner(again ? 'Chefão: tente de novo' : `Fase ${phase}: chefão`, 2200, 'boss');
     else this.banner(`Fase ${phase}`, 1400);
     $('hud').classList.remove('compact');
     clearTimeout(this.compactTimer);
@@ -513,12 +513,12 @@ export const Screens = {
     onSliders(setVolume);
   },
 
-  pause(save: Save, resume: () => void, quit: () => void, setVolume: SetVolume): void {
+  pause(save: Save, fightingBoss: boolean, resume: () => void, quit: () => void, setVolume: SetVolume): void {
     show(
       'pause',
       `<h1>Pausado</h1>
       <nav><button class="primary" id="resume">Continuar</button><button id="quit">Encerrar partida</button></nav>
-      <p>Encerrar conta como fim de jogo para o ranking.</p>
+      <p>Encerrar conta como fim de jogo para o ranking.${fightingBoss ? '<br>Os pontos desta luta só valem se você matar o chefão.' : ''}</p>
       ${sliders(save)}`,
       { resume, quit },
     );

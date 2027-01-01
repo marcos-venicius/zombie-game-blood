@@ -20,7 +20,8 @@ const SOUNDS = {
   stomp: { files: ['stomp'], gain: 0.5, voices: 3, gap: 0.2 },
   hurt: { files: ['hurt'], gain: 0.5, voices: 1, gap: 0.7 },
   heartbeat: { files: ['heartbeat'], gain: 0.7, voices: 2, gap: 0.3 },
-  ready: { files: ['ready'], gain: 0.4, voices: 1, gap: 0.3 },
+  // A siren, to know the bomb is back without looking down.
+  ready: { files: ['ready'], gain: 0.45, voices: 1, gap: 0.3 },
   pickup: { files: ['pickup'], gain: 0.6, voices: 2, gap: 0.1 },
   bandage: { files: ['bandage'], gain: 0.7, voices: 1, gap: 0.3 },
   heal: { files: ['heal'], gain: 0.6, voices: 1, gap: 0.3 },

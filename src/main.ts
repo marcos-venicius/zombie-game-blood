@@ -6,7 +6,7 @@ import { Input } from './input';
 import { loadAssets } from './render/models';
 import { View } from './render/view';
 import { Sound } from './sound';
-import { loadRules, type Line, type Point, type Sim, type State } from './sim';
+import { loadRules, type Line, type Progress, type Point, type Sim, type State } from './sim';
 import { loadSave, writeSave, type SavedMatch } from './storage';
 import { Hud, onCue, Screens, showCrash, type Volumes } from './ui';
 import wasmUrl from './zombie.wasm?url';
@@ -54,6 +54,8 @@ let unsaved = 0;
 /** Makes the map of the current phase. */
 let seed = 0;
 let lastFrame = performance.now();
+/** What the player had when the fight with the boss began. Only killing it makes the rest count. */
+let beforeBoss: Progress | null = null;
 
 let interrupted: number | null = null;
 if (save.pending && save.pending.hp <= 0) {
@@ -94,23 +96,42 @@ function enterPhase(phase: number): void {
 
 function showPhase(): void {
   state = sim.state();
+  beforeBoss = state.boss && progress(state);
   view.load(state, sim.blocks());
   accumulator = 0;
   drawing = null;
 }
+
+/** Dead in the fight with the boss: the same fight again, with full health and nothing of the last try. */
+function retryBoss(from: Progress): void {
+  const { phase } = state;
+  sim.free();
+  sim = rules.newMatch(phase, seed, { ...from, hp: config.player.maxHp });
+  showPhase();
+  input.reset();
+  mode = 'playing';
+  keepPending();
+  hud.phase(state, true);
+}
+
+function progress({ hp, bombCooldown, score, kills, rankedKills, phaseKills, medkits, medkitIn, fury, minigunsTaken, minigun, fuel, fuelIn }: Progress): Progress {
+  return { hp, bombCooldown, score, kills, rankedKills, phaseKills, medkits, medkitIn, fury, minigunsTaken, minigun, fuel, fuelIn };
+}
+
+/** What counts if the match stops now. */
+const earned = (): State => (beforeBoss && state.status !== 'cleared' ? { ...state, ...beforeBoss } : state);
 
 function playMatchMusic(): void {
   sound.playMusic(state.boss ? 'boss' : 'match');
 }
 
 function keepPending(): void {
-  const { hp, bombCooldown, score, kills, rankedKills, phaseKills, phasesCleared, medkits, medkitIn, fury, minigunsTaken, minigun, fuel, fuelIn } = state;
-  const totals = { hp, bombCooldown, score, kills, rankedKills, phasesCleared, medkits, medkitIn, fury, minigunsTaken, minigun, fuel, fuelIn };
+  const totals = { ...progress(earned()), phasesCleared: state.phasesCleared };
   // Between phases, the match goes on from the next one.
   save.pending =
     state.status === 'cleared'
       ? { ...totals, phase: state.phase + 1, seed: randomSeed(), phaseKills: 0 }
-      : { ...totals, phase: state.phase, seed, phaseKills };
+      : { ...totals, phase: state.phase, seed };
   unsaved = 0;
   writeSave(save);
 }
@@ -159,7 +180,7 @@ function pause(): void {
   input.reset();
   drawing = null;
   sound.setPaused(true);
-  Screens.pause(save, resume, endMatch, setVolume);
+  Screens.pause(save, !!state.boss && state.status === 'running', resume, endMatch, setVolume);
 }
 
 function resume(): void {
@@ -171,10 +192,11 @@ function resume(): void {
 
 function endMatch(): void {
   const before = save.pr;
-  const result = rules.settle(save.pr, state.phasesCleared, state.rankedKills);
-  const record = state.score > save.bestScore;
+  const final = earned();
+  const result = rules.settle(save.pr, final.phasesCleared, final.rankedKills);
+  const record = final.score > save.bestScore;
   save.pr = result.newPr;
-  save.bestScore = Math.max(save.bestScore, state.score);
+  save.bestScore = Math.max(save.bestScore, final.score);
   save.bestPhase = Math.max(save.bestPhase, state.phase);
   save.pending = null;
   writeSave(save);
@@ -182,7 +204,7 @@ function endMatch(): void {
   hud.show(false);
   sound.setPaused(false);
   sound.playMusic('menu');
-  Screens.over({ state, before, result, record, rankOf: rules.rank }, play, showMenu);
+  Screens.over({ state: final, before, result, record, rankOf: rules.rank }, play, showMenu);
 }
 
 /** F, press, drag, release. Returns the finished line, once. */
@@ -249,7 +271,10 @@ function advance(now: number): void {
   const scoreBefore = state.score;
   if (mode === 'ending') {
     breakLeft -= dt;
-    if (breakLeft <= 0) endMatch();
+    if (breakLeft <= 0) {
+      if (beforeBoss) retryBoss(beforeBoss);
+      else endMatch();
+    }
   } else if (mode === 'playing') {
     accumulator = Math.min(accumulator + dt, config.step * MAX_STEPS_PER_FRAME);
     while (accumulator >= config.step && state.status !== 'dead') {
