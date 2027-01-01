@@ -53,7 +53,7 @@ A cada cinco fases não há X: há um **chefão**, e só se passa matando ele.
   cai perto de você e espera 20 segundos. Ela atira mais rápido e mais forte, mas pesa, e quebra depois de 300 tiros.
   A cada uma que você pega na partida, a próxima pede mais 15 mortes.
 - **Chefão:** a última fase de cada nível (5, 10, 15...) não tem zona para segurar. O chefão bate como os outros zumbis,
-  só que mais forte, e cospe ácido: um círculo no chão mostra onde vai cair, e a poça continua queimando por 6 segundos.
+  só que mais forte, e cospe ácido: um brilho verde no chão mostra onde vai cair, e a poça continua queimando por 6 segundos.
   Contêineres e carros entre vocês bloqueiam o cuspe. Com menos da metade da vida ele cospe mais vezes, três de cada vez.
   A parede de fogo e a metralhadora machucam, mas não resolvem a luta sozinhas.
   Morrer nessa fase não encerra a partida: a luta recomeça com a vida cheia, e o que você ganhou na tentativa não conta.
@@ -99,7 +99,8 @@ Para mudar a versão do Blood, troque `BLOOD_VERSION` e `BLOOD_SHA256` nesse arq
   `acid.ts`, o ácido do chefão, `signal.ts`, o sinalizador da bomba, e `glow.ts`, as luzes no chão.
 - `src/render/street.ts`: a avenida, com chão, prédios, carros, contêineres, barreiras e mato.
 - `src/sound.ts`: os sons e a música, com o volume de cada um. Os arquivos ficam em `src/assets/sounds/`:
-  `menu.mp3`, `match.mp3` e `boss.mp3` são as músicas.
+  `menu.mp3`, `match.mp3` e `boss.mp3` são as músicas. As falas do soldado ficam na subpasta `fala/`, e a lista `LINES` diz
+  quando cada uma toca. O jogador pode desligá-las em **Falas**, no menu e na pausa.
 - `src/ui.ts` e `src/style.css`: HUD, menus, a contagem de PR do fim da partida e a animação de subir de nível.
   Os emblemas dos ranks, a arte do menu e a chapa de metal ficam em `src/assets/ui/`, e os cursores do mouse em
   `src/assets/cursors/`. Um cursor maior que 32 px some perto das bordas da janela no Chrome.

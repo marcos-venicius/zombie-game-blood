@@ -16,6 +16,8 @@ export interface Save {
   /** From 0 to 1. */
   volume: number;
   music: number;
+  /** Whether the soldier talks. */
+  speech: boolean;
   /** Still here on load means the page was closed mid-match. With no health left, the match is only waiting to be settled. */
   pending: SavedMatch | null;
 }
@@ -60,6 +62,7 @@ export function loadSave(): Save {
     bestPhase: count(raw?.bestPhase),
     volume: level(raw?.volume, 0.8),
     music: level(raw?.music, 0.7),
+    speech: raw?.speech !== false,
     pending: raw?.pending ? readMatch(raw.pending) : null,
   };
 }

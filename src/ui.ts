@@ -303,24 +303,31 @@ window.addEventListener('keydown', (e) => {
   cue('tick', 0.8, 0.4);
 });
 
-export interface Volumes {
+export interface Settings {
   volume: number;
   music: number;
+  speech: boolean;
 }
-type SetVolume = (which: keyof Volumes, value: number) => void;
+export type SetSetting = <Which extends keyof Settings>(which: Which, value: Settings[Which]) => void;
 
-const sliders = ({ volume, music }: Volumes) => {
+const settings = ({ volume, music, speech }: Settings) => {
   const slider = (id: string, name: string, value: number) =>
     `<label>${name}<input id="${id}" type="range" min="0" max="1" step="0.05" value="${value}"></label>`;
-  return `<div class="volumes">${slider('volume', 'Efeitos', volume)}${slider('music', 'Música', music)}</div>`;
+  return `<div class="volumes">${slider('volume', 'Efeitos', volume)}${slider('music', 'Música', music)}
+    <label>Falas<input id="speech" type="checkbox" ${speech ? 'checked' : ''}></label></div>`;
 };
 
-function onSliders(change: SetVolume): void {
+function onSettings(change: SetSetting): void {
   for (const which of ['volume', 'music'] as const) {
     const input = $(which) as HTMLInputElement;
     input.addEventListener('input', () => change(which, input.valueAsNumber));
     if (which === 'volume') input.addEventListener('change', () => cue('click'));
   }
+  const speech = $('speech') as HTMLInputElement;
+  speech.addEventListener('change', () => {
+    change('speech', speech.checked);
+    cue('click');
+  });
 }
 
 /** Steps through an animation. After skip(), everything left happens at once. */
@@ -479,7 +486,7 @@ export const Screens = {
     $('ceremony').hidden = true;
   },
 
-  menu(save: Save, rank: RankInfo, interrupted: number | null, actions: { play: () => void; resume: () => void; quit: () => void }, setVolume: SetVolume): void {
+  menu(save: Save, rank: RankInfo, interrupted: number | null, actions: { play: () => void; resume: () => void; quit: () => void }, setSetting: SetSetting): void {
     const { entryCost } = rank;
     const match = save.pending;
     const { play, resume, quit } = actions;
@@ -506,23 +513,23 @@ export const Screens = {
         <dt><kbd>F</kbd></dt><dd>parede de fogo: arraste com o botão esquerdo</dd>
         <dt><kbd>Esc</kbd></dt><dd>pausar</dd>
       </dl>
-      ${sliders(save)}`,
+      ${settings(save)}`,
       match ? { resume, quit } : { play },
     );
     setRank(rank);
-    onSliders(setVolume);
+    onSettings(setSetting);
   },
 
-  pause(save: Save, fightingBoss: boolean, resume: () => void, quit: () => void, setVolume: SetVolume): void {
+  pause(save: Save, fightingBoss: boolean, resume: () => void, quit: () => void, setSetting: SetSetting): void {
     show(
       'pause',
       `<h1>Pausado</h1>
       <nav><button class="primary" id="resume">Continuar</button><button id="quit">Encerrar partida</button></nav>
       <p>Encerrar conta como fim de jogo para o ranking.${fightingBoss ? '<br>Os pontos desta luta só valem se você matar o chefão.' : ''}</p>
-      ${sliders(save)}`,
+      ${settings(save)}`,
       { resume, quit },
     );
-    onSliders(setVolume);
+    onSettings(setSetting);
   },
 
   over(end: MatchEnd, again: () => void, menu: () => void): void {

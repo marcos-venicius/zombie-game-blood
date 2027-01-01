@@ -8,7 +8,7 @@ import { View } from './render/view';
 import { Sound } from './sound';
 import { loadRules, type Line, type Progress, type Point, type Sim, type State } from './sim';
 import { loadSave, writeSave, type SavedMatch } from './storage';
-import { Hud, onCue, Screens, showCrash, type Volumes } from './ui';
+import { Hud, onCue, Screens, showCrash, type Settings } from './ui';
 import wasmUrl from './zombie.wasm?url';
 
 type Mode = 'menu' | 'playing' | 'paused' | 'ending' | 'over';
@@ -37,7 +37,7 @@ const { rules, view } = await load().catch((error) => {
 const { config } = rules;
 const hud = new Hud(config);
 const save = loadSave();
-const sound = new Sound(config, save.volume, save.music);
+const sound = new Sound(config, save.volume, save.music, save.speech);
 onCue((name, rate, gain) => sound.cue(name, rate, gain));
 const input = new Input(canvas, togglePause, pause);
 
@@ -136,10 +136,11 @@ function keepPending(): void {
   writeSave(save);
 }
 
-function setVolume(which: keyof Volumes, value: number): void {
-  save[which] = value;
-  if (which === 'music') sound.setMusic(value);
-  else sound.setVolume(value);
+function setSetting<Which extends keyof Settings>(which: Which, value: Settings[Which]): void {
+  Object.assign(save, { [which]: value });
+  sound.setVolume(save.volume);
+  sound.setMusic(save.music);
+  sound.setSpeech(save.speech);
   writeSave(save);
 }
 
@@ -147,7 +148,7 @@ function showMenu(): void {
   mode = 'menu';
   hud.show(false);
   sound.playMusic('menu');
-  Screens.menu(save, rules.rank(save.pr), interrupted, { play, resume: start, quit: endMatch }, setVolume);
+  Screens.menu(save, rules.rank(save.pr), interrupted, { play, resume: start, quit: endMatch }, setSetting);
   interrupted = null;
 }
 
@@ -180,7 +181,7 @@ function pause(): void {
   input.reset();
   drawing = null;
   sound.setPaused(true);
-  Screens.pause(save, !!state.boss && state.status === 'running', resume, endMatch, setVolume);
+  Screens.pause(save, !!state.boss && state.status === 'running', resume, endMatch, setSetting);
 }
 
 function resume(): void {

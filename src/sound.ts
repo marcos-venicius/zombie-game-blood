@@ -3,7 +3,7 @@ import { isNight } from './phase';
 import { BOMB_DROP, LANDING } from './render/signal';
 
 /** To change a sound, replace its file in src/assets/sounds. */
-const FILES = import.meta.glob<string>('./assets/sounds/*.mp3', { eager: true, query: '?url', import: 'default' });
+const FILES = import.meta.glob<string>(['./assets/sounds/*.mp3', './assets/sounds/fala/*.mp3'], { eager: true, query: '?url', import: 'default' });
 
 /** Loudness of each sound, how many copies may play at once and the shortest time between two, in seconds. */
 const SOUNDS = {
@@ -50,6 +50,26 @@ const SOUNDS = {
 type Name = keyof typeof SOUNDS;
 /** The ones the menus use. */
 export type Cue = 'tick' | 'click' | 'levelup' | 'rankup' | 'leveldown';
+
+/**
+ * What the soldier says, one line at a time. A more important line cuts the one being said, the others are left out.
+ * `wait` is how many seconds after the event they speak, `gap` the shortest time between two lines of the same kind.
+ */
+const LINES = {
+  strike: { files: ['strike1', 'strike2'], rank: 1, wait: 1, gap: 20 },
+  heal: { files: ['heal1', 'heal2'], rank: 2, wait: 0.2, gap: 8 },
+  lit: { files: ['lit1', 'lit2'], rank: 2, wait: 0.15, gap: 6 },
+  low: { files: ['low'], rank: 3, wait: 0.3, gap: 15 },
+  armed: { files: ['armed1', 'armed2'], rank: 3, wait: 0.5, gap: 5 },
+  broke: { files: ['broke1', 'broke2'], rank: 3, wait: 0.4, gap: 5 },
+  boss: { files: ['boss1', 'boss2'], rank: 4, wait: 1.3, gap: 1 },
+  bossdown: { files: ['bossdown1', 'bossdown2'], rank: 5, wait: 1.2, gap: 1 },
+  won: { files: ['won1', 'won2', 'won3'], rank: 4, wait: 0.7, gap: 1 },
+} satisfies Record<string, { files: string[]; rank: number; wait: number; gap: number }>;
+type Line = keyof typeof LINES;
+const SPEECH_GAIN = 1;
+/** One blast that takes this many down deserves a comment. */
+const STRIKE = 5;
 
 type Track = 'menu' | 'match' | 'boss';
 const MUSIC_GAIN = 0.75;
@@ -148,8 +168,13 @@ export class Sound {
   /** Seconds since the flare was thrown. Before the throw, it has no age. */
   private bombAge = Infinity;
   private status: State['status'] = 'running';
+  private speaking: { line: Line; source: AudioBufferSourceNode } | null = null;
+  private readonly said: Partial<Record<Line, { at: number; file: string }>> = {};
+  private hp = Infinity;
+  /** In a fight, and has already spoken of the boss. */
+  private fighting = false;
 
-  constructor(private readonly config: Config, volume: number, music: number) {
+  constructor(private readonly config: Config, volume: number, music: number, private speech: boolean) {
     // Keeps a burst of shots over an explosion from distorting.
     this.limiter.threshold.value = -10;
     this.limiter.ratio.value = 8;
@@ -182,6 +207,12 @@ export class Sound {
     this.musicBus.gain.value = BOOST * MUSIC_GAIN * volume ** 2;
   }
 
+  /** Turned off, the soldier also stops in the middle of a line. */
+  setSpeech(on: boolean): void {
+    this.speech = on;
+    if (!on) this.speaking?.source.stop();
+  }
+
   /** Chooses the music. The one playing fades away. */
   playMusic(track: Track): void {
     this.track = track;
@@ -209,6 +240,7 @@ export class Sound {
       this.blaze?.fadeOut();
       this.blaze = null;
     }
+    this.speakOf(state, events);
     for (const e of events) {
       if (e.type === 'impact') this.play(e.flesh ? 'flesh' : 'ricochet', this.from(player, e));
       else if (e.type === 'kill' && e.kind === 'boss') this.play('bossdeath', this.from(player, e, 40));
@@ -291,6 +323,58 @@ export class Sound {
     this.play(one.kind satisfies ZombieKind, this.from(player, one));
   }
 
+  /** What the soldier has to say about what just happened. */
+  private speakOf(state: State, events: SimEvent[]): void {
+    const has = (type: SimEvent['type']) => events.some((e) => e.type === type);
+    const bossDown = events.some((e) => e.type === 'kill' && e.kind === 'boss');
+    if (bossDown) this.say('bossdown');
+    // Killing the boss ends the phase, and already has its own line.
+    if (state.status === 'cleared' && this.status !== 'cleared' && !bossDown) this.say('won');
+    // The dead don't finish what they were saying.
+    if (state.status === 'dead') this.speaking?.source.stop();
+    if (state.status === 'running') {
+      // Not on the roar: a saved match roars while still in the menu, and an angry boss roars again.
+      // Tried until it is said, because right after the first click the browser may still hold the sound.
+      if (state.boss && !this.fighting) this.fighting = this.say('boss') || !this.speech;
+      if (has('armed')) this.say('armed');
+      if (has('broke')) this.say('broke');
+      if (has('heal')) this.say('heal');
+      if (has('lit')) this.say('lit');
+      if (state.hp <= LOW_HP && this.hp > LOW_HP) this.say('low');
+      if (has('explosion') && events.filter((e) => e.type === 'kill').length >= STRIKE) this.say('strike');
+    }
+    this.hp = state.hp;
+    if (state.status !== 'running' || !state.boss) this.fighting = false;
+  }
+
+  /** False when the line was left out. */
+  private say(line: Line): boolean {
+    const { files, rank, wait, gap } = LINES[line];
+    const now = this.context.currentTime;
+    const last = this.said[line];
+    if (!this.speech || this.context.state !== 'running' || (last && now - last.at < gap)) return false;
+    if (this.speaking && LINES[this.speaking.line].rank >= rank) return false;
+    const fresh = files.filter((file) => files.length === 1 || file !== last?.file);
+    const file = fresh[Math.floor(Math.random() * fresh.length)];
+    const buffer = this.buffers.get(`fala/${file}`);
+    if (!buffer) return false;
+    this.speaking?.source.stop();
+    this.said[line] = { at: now, file };
+    const source = this.context.createBufferSource();
+    source.buffer = buffer;
+    const level = this.context.createGain();
+    level.gain.value = SPEECH_GAIN;
+    source.connect(level).connect(this.world);
+    const speaking = { line, source };
+    this.speaking = speaking;
+    source.onended = () => {
+      level.disconnect();
+      if (this.speaking === speaking) this.speaking = null;
+    };
+    source.start(now + wait);
+    return true;
+  }
+
   /** Side and loudness of something at `at`, heard by the player. */
   private from(player: Point, at: Point, reach = 16): { pan: number; gain: number } {
     const distance = Math.hypot(at.x - player.x, at.z - player.z);
@@ -342,7 +426,8 @@ export class Sound {
   private async load(): Promise<void> {
     await Promise.all(
       Object.entries(FILES).map(async ([path, url]) => {
-        const name = path.slice(path.lastIndexOf('/') + 1, -'.mp3'.length);
+        // The lines of the soldier keep their folder: fala/hurt1.
+        const name = path.slice('./assets/sounds/'.length, -'.mp3'.length);
         try {
           this.buffers.set(name, await this.context.decodeAudioData(await (await fetch(url)).arrayBuffer()));
         } catch (error) {

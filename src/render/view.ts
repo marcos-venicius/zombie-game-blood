@@ -3,9 +3,9 @@ import { KINDS, type Block, type Bomb, type Config, type Item, type Line, type S
 import { isNight } from '../phase';
 import { ACID, Acid } from './acid';
 import { Flames } from './flames';
-import { createTrail, glowTime, setTrail } from './glow';
+import { createLamp, createTrail, glowDay, glowTime, setTrail } from './glow';
 import { HordeMesh } from './horde';
-import { createBombModel, createFuelModel, createMedkitModel, createMinigunItem, createMinigunModel, type Assets, type ItemModel } from './models';
+import { AFTER_GHOST, createBombModel, createFuelModel, createMedkitModel, createMinigunItem, createMinigunModel, type Assets, type ItemModel } from './models';
 import { Particles } from './particles';
 import { Signal, throwPose } from './signal';
 import { StreetBuilder } from './street';
@@ -116,7 +116,10 @@ export class View {
   private lamps: THREE.Vector3[] = [];
   private night = false;
   private readonly street: StreetBuilder;
-  private readonly ring: THREE.Mesh;
+  /** Under the soldier's feet, to find them in the middle of the horde. */
+  private readonly lamp = createLamp();
+  /** Seconds since the phase began. */
+  private sinceStart = 0;
   private walked = 0;
   private legs = 0;
   /** The animation's own pose of the bones that drawSoldier turns. */
@@ -212,16 +215,12 @@ export class View {
     for (const angle of [Math.PI / 4, -Math.PI / 4]) flat(new THREE.PlaneGeometry(0.8, 4.6).rotateZ(angle), 1, 0.04);
     this.scene.add(this.zone);
 
-    // Under the soldier's feet, to find them in the middle of the horde.
-    this.ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.62, 0.72, 40).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0xf4f1ea, transparent: true, opacity: 0.55, depthWrite: false }),
-    );
-    this.scene.add(this.ring);
+    this.scene.add(this.lamp);
 
     this.sketchMesh.visible = false;
 
     this.minigun = createMinigunModel(assets);
+    this.minigun.root.traverse((o) => (o.renderOrder = AFTER_GHOST));
     assets.soldier.root.add(this.minigun.root);
     const { hips, spine, leftArm, leftForearm } = assets.soldier;
     this.poses = [hips, spine, leftArm, leftForearm].map((bone) => ({ bone, pose: bone.quaternion.clone() }));
@@ -271,6 +270,7 @@ export class View {
     // Hidden lights cost nothing, so the day doesn't pay for the night.
     for (const l of [this.torch, this.flare, ...this.lampLights]) l.visible = this.night;
     this.street.setNight(this.night);
+    glowDay.value = this.night ? 0 : 1;
 
     const street = this.street.build(state, blocks);
     this.arena = street.group;
@@ -282,6 +282,7 @@ export class View {
     this.zone.visible = !boss;
     this.focus.set(player.x, 0, player.z);
     this.closeUp = this.shake = this.fall = 0;
+    this.sinceStart = 0;
     this.signal.reset();
     this.blocks = blocks;
   }
@@ -403,8 +404,12 @@ export class View {
     // Falls faster and faster, as bodies do.
     const fall = this.fall ** 2;
     root.position.set(x, 0.3 * fall, z);
-    this.ring.position.set(x, 0.05, z);
-    this.ring.visible = !dead;
+    this.lamp.position.set(x, 0.065, z);
+    this.lamp.rotation.y = player.yaw;
+    this.lamp.visible = !dead;
+    // Stronger at first, to show where the soldier starts.
+    this.sinceStart += dt;
+    this.lamp.material.uniforms.strength.value = 1 + 0.8 * Math.exp(-this.sinceStart * 1.3);
     const turnLeft = Math.atan2(Math.sin(this.fallYaw - player.yaw), Math.cos(this.fallYaw - player.yaw));
     root.rotation.set((-Math.PI / 2) * fall, player.yaw + turnLeft * this.fall, 0, 'YXZ');
     const dx = player.x - player.prevX;

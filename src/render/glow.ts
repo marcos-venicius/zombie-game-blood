@@ -2,6 +2,8 @@ import * as THREE from 'three';
 
 /** Light painted on the ground. All of it moves by this clock, in seconds. */
 export const glowTime = { value: 0 };
+/** 1 by day, 0 at night, for what shines with the light around it. */
+export const glowDay = { value: 1 };
 
 const NOISE = /* glsl */ `
 uniform float time;
@@ -58,6 +60,97 @@ void main() {
   gl_FragColor = vec4(fire * beat * strength, hide * strength);
 }`;
 
+const PUDDLE = /* glsl */ `
+${NOISE}
+uniform float strength;
+uniform float seed;
+uniform float day;
+varying vec2 vAt;
+float own(float i) { return fract(sin(i * 91.7 + seed * 37.3) * 4375.85); }
+float join(float a, float b, float k) {
+  float h = max(k - abs(a - b), 0.0) / k;
+  return min(a, b) - h * h * k * 0.25;
+}
+// Distance to the border, below 0 inside: lobes that ran together, and drops that fell around them.
+float border(vec2 p) {
+  p += (vec2(noise(p * 2.2 + seed * 7.0), noise(p * 2.2 + seed * 11.0 + 40.0)) - 0.5) * 0.34;
+  p += (vec2(noise(p * 7.0 + seed), noise(p * 7.0 + seed + 20.0)) - 0.5) * 0.07;
+  float d = length(p * vec2(1.0, 0.85 + 0.4 * own(50.0))) - 0.5;
+  for (float i = 0.0; i < 7.0; i++) {
+    float a = (i + own(i)) * 0.9;
+    vec2 at = vec2(cos(a), sin(a)) * (0.42 + 0.4 * own(i + 10.0));
+    d = join(d, length(p - at) - (0.1 + 0.24 * own(i + 20.0)), 0.22);
+  }
+  for (float i = 0.0; i < 8.0; i++) {
+    float a = (i + own(i + 30.0)) * 0.8;
+    vec2 way = vec2(cos(a), sin(a));
+    vec2 q = p - way * (0.95 + 0.38 * own(i + 40.0));
+    // Thrown outwards, so they are longer that way.
+    q -= way * dot(q, way) * 0.45;
+    d = join(d, length(q) - (0.02 + 0.07 * own(i + 60.0)), 0.06);
+  }
+  return d;
+}
+// A few bubbles that swell under the surface and burst.
+float bubbles(vec2 p) {
+  vec2 cell = floor(p);
+  float mine = hash(cell + seed);
+  float life = fract(time * (0.25 + 0.5 * mine) + mine * 7.0);
+  float size = 0.3 * sqrt(life) * step(0.62, mine);
+  vec2 at = fract(p) - 0.35 - 0.3 * vec2(hash(cell + 3.1), hash(cell + 8.7));
+  return sqrt(max(size * size - dot(at, at), 0.0)) * (1.0 - smoothstep(0.93, 1.0, life));
+}
+float thickness(vec2 p, float d) {
+  // The border of a thick liquid is round, not cut.
+  float x = clamp(-d * 7.0, 0.0, 1.0);
+  float h = sqrt(1.0 - (1.0 - x) * (1.0 - x));
+  float slow = noise(p * 2.4 + vec2(time * 0.16, seed * 3.0)) + 0.4 * noise(p * 5.5 - vec2(time * 0.22, seed));
+  return h * (0.03 + 0.13 * smoothstep(0.25, 1.05, slow)) + h * bubbles(p * 4.2) * 0.2;
+}
+void main() {
+  vec2 at = vAt * 1.45;
+  float d = border(at);
+  float e = 0.012;
+  float h = thickness(at, d);
+  vec2 slope = vec2(thickness(at + vec2(e, 0.0), border(at + vec2(e, 0.0))), thickness(at + vec2(0.0, e), border(at + vec2(0.0, e)))) - h;
+  vec3 normal = normalize(vec3(-slope / e, 1.0));
+  float inside = smoothstep(0.006, -0.012, d);
+  float deep = clamp(h / 0.14, 0.0, 1.0);
+  float dirt = noise(at * 3.4 + seed * 5.0) * 0.6 + noise(at * 11.0 + seed) * 0.4;
+  vec3 liquid = mix(vec3(0.44, 0.43, 0.1), vec3(0.17, 0.215, 0.03), deep) * (0.55 + 0.75 * dirt);
+  float sun = max(dot(normal, vec3(-0.36, 0.31, 0.88)), 0.0);
+  float shine = pow(max(dot(normal, vec3(-0.25, 0.02, 0.968)), 0.0), 90.0);
+  float sky = pow(1.0 - normal.z, 1.5);
+  // It gives some light of its own, which is what is left at night.
+  vec3 lit = liquid * (mix(0.3, 0.45, day) + mix(0.2, 0.85, day) * sun) + vec3(0.09, 0.145, 0.01) * (1.15 - deep * 0.5) * mix(2.1, 1.0, day);
+  lit += vec3(0.95, 1.0, 0.8) * shine * mix(0.3, 0.55, day) + vec3(0.5, 0.58, 0.45) * sky * mix(0.15, 0.4, day);
+  float alpha = inside * mix(0.42, 0.93, deep);
+  // The ground around it is wet and eaten away, and catches a little of the green.
+  float stain = exp(-max(d, 0.0) * 11.0) * (1.0 - inside) * (1.0 - smoothstep(1.2, 1.43, length(at))) * (0.5 + 0.7 * dirt);
+  vec3 color = lit * alpha + vec3(0.09, 0.14, 0.01) * stain * 0.6;
+  gl_FragColor = vec4(color * strength, (alpha + (1.0 - alpha) * stain * 0.55) * strength);
+}`;
+
+/** Half of the side of the soldier's light, in meters. */
+const LAMP_REACH = 4.4;
+const LAMP = /* glsl */ `
+${NOISE}
+uniform float strength;
+uniform float day;
+varying vec2 vAt;
+void main() {
+  // In meters, with the way the soldier faces up.
+  vec2 p = vec2(vAt.x, -vAt.y) * ${LAMP_REACH.toFixed(1)};
+  // Leans ahead, where the lamp on the chest points, and fades with no border at all.
+  vec2 q = p - vec2(0.0, 0.35);
+  q.y *= q.y > 0.0 ? 0.62 : 1.0;
+  float d = length(q);
+  float fade = exp(-d * d * 0.55) * (1.0 - smoothstep(2.6, 4.0, length(p)));
+  float uneven = 0.86 + 0.28 * noise(p * 0.9 + 7.0);
+  float light = fade * uneven * mix(0.5, 0.62, day) * (0.97 + 0.03 * sin(time * 1.7)) * strength;
+  gl_FragColor = vec4(vec3(0.56, 0.74, 0.86) * light * 0.62, min(0.6, light * 0.16));
+}`;
+
 function material(fragmentShader: string, uniforms: Record<string, THREE.IUniform>): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     vertexShader: 'varying vec2 vAt; void main() { vAt = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
@@ -106,4 +199,15 @@ export function setTrail(trail: Glow, length: number, strength: number): void {
   uniforms.size.value.set(TRAIL_WIDTH, long);
   uniforms.len.value = length;
   uniforms.strength.value = strength;
+}
+
+/** The soldier's own light, the only cold one in the game. Ahead is +Z. */
+export function createLamp(): Glow {
+  return new THREE.Mesh(new THREE.PlaneGeometry(2 * LAMP_REACH, 2 * LAMP_REACH).rotateX(-Math.PI / 2), material(LAMP, { day: glowDay }));
+}
+
+/** A puddle of acid as wide as `radius`, with its own shape for each `seed`. */
+export function createPuddle(radius: number): Glow {
+  const size = 2 * 1.45 * radius;
+  return new THREE.Mesh(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), material(PUDDLE, { seed: { value: 0 }, day: glowDay }));
 }

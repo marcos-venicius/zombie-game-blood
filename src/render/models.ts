@@ -215,6 +215,9 @@ function meshOfThing({ geometry, map }: Thing, glow: number): THREE.Mesh {
   return mesh;
 }
 
+/** The soldier and what they hold are drawn after the silhouette, so they never count as something that hides them. */
+export const AFTER_GHOST = 2;
+
 function makeSoldier(gltf: Gltf, height: number, rifle: Thing): Soldier {
   const { scene } = gltf;
   const bone = (name: string) => {
@@ -223,8 +226,26 @@ function makeSoldier(gltf: Gltf, height: number, rifle: Thing): Soldier {
     return found;
   };
   const mesh = meshOf(scene) as THREE.SkinnedMesh;
-  mesh.material = new THREE.MeshLambertMaterial({ map: mapOf(mesh) });
+  const map = mapOf(mesh);
+  const skin = new THREE.MeshLambertMaterial({ map, emissiveMap: map, emissive: 0xffffff, emissiveIntensity: 0.3 });
+  // A cold light around the outline, which no zombie has.
+  skin.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      'outgoingLight += vec3(0.42, 0.66, 0.82) * pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 2.5) * 0.65;\n#include <opaque_fragment>',
+    );
+  };
+  mesh.material = skin;
   mesh.frustumCulled = false;
+  // The same body, drawn only where something hides it. It goes before the real one, or it would show through itself.
+  const ghost = new THREE.SkinnedMesh(mesh.geometry, new THREE.MeshBasicMaterial({ color: 0x3fb4ee, depthFunc: THREE.GreaterDepth, depthWrite: false }));
+  ghost.bind(mesh.skeleton, mesh.bindMatrix);
+  ghost.frustumCulled = false;
+  ghost.renderOrder = AFTER_GHOST - 1;
+  mesh.parent!.add(ghost);
+  ghost.position.copy(mesh.position);
+  ghost.quaternion.copy(mesh.quaternion);
+  ghost.scale.copy(mesh.scale);
   const mixer = new THREE.AnimationMixer(scene);
   const action = mixer.clipAction(gltf.animations[0]);
   action.play();
@@ -252,7 +273,11 @@ function makeSoldier(gltf: Gltf, height: number, rifle: Thing): Soldier {
   }
   const gun = meshOfThing(rifle, 0.25);
   root.add(body, gun);
-  root.traverse((o) => (o.castShadow = true));
+  root.traverse((o) => {
+    if (o === ghost) return;
+    o.castShadow = true;
+    o.renderOrder = AFTER_GHOST;
+  });
   return {
     root, scene, mixer, action, gun, hand: bone('RightHand'), hips: bone('Hips'), spine: bone('Spine02'),
     leftArm: bone('LeftArm'), leftForearm: bone('LeftForeArm'), leftHand: bone('LeftHand'), rest,
