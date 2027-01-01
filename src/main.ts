@@ -6,8 +6,8 @@ import { Input } from './input';
 import { loadAssets } from './render/models';
 import { View } from './render/view';
 import { Sound } from './sound';
-import { loadRules, takenCards, type Line, type Progress, type Point, type Sim, type State } from './sim';
-import { loadSave, refreshSave, writeSave, type SavedMatch } from './storage';
+import { loadRules, SCENES, takenCards, type Line, type Progress, type Point, type SceneName, type Sim, type State } from './sim';
+import { loadSave, refreshSave, writeSave, type Place, type SavedMatch } from './storage';
 import { Hud, onCue, Screens, showCrash, type Settings } from './ui';
 import wasmUrl from './zombie.wasm?url';
 
@@ -76,18 +76,23 @@ window.addEventListener('pagehide', () => {
 });
 requestAnimationFrame(frame);
 
+/** The one the player chose, or any of them. */
+function pickScene(): SceneName {
+  return save.place === 'random' ? SCENES[Math.floor(Math.random() * SCENES.length)] : save.place;
+}
+
 function newMatch(): void {
   sim?.free();
   seed = randomSeed();
   choosing = false;
-  sim = rules.newMatch(1, seed);
+  sim = rules.newMatch(1, seed, pickScene());
   showPhase();
 }
 
 function continueMatch(match: SavedMatch): void {
   seed = match.seed;
   choosing = match.choosing;
-  sim = rules.newMatch(match.phase, seed, match);
+  sim = rules.newMatch(match.phase, seed, match.scene, match);
   showPhase();
 }
 
@@ -101,7 +106,7 @@ function enterPhase(phase: number): void {
 function showPhase(): void {
   state = sim.state();
   beforeBoss = state.boss && progress(state);
-  view.load(state, sim.blocks());
+  view.load(sim, state);
   accumulator = 0;
   drawing = null;
 }
@@ -134,8 +139,9 @@ function startPhase(): void {
 /** Dead in the fight with the boss: the same fight again, with full health and nothing of the last try. */
 function retryBoss(from: Progress): void {
   const { phase } = state;
+  const { scene } = sim;
   sim.free();
-  sim = rules.newMatch(phase, seed, { ...from, hp: config.player.maxHp });
+  sim = rules.newMatch(phase, seed, scene, { ...from, hp: config.player.maxHp });
   showPhase();
   input.reset();
   mode = 'playing';
@@ -155,7 +161,7 @@ function playMatchMusic(): void {
 }
 
 function keepPending(): void {
-  const totals = { ...progress(earned()), phasesCleared: state.phasesCleared };
+  const totals = { ...progress(earned()), scene: sim.scene, phasesCleared: state.phasesCleared };
   // Between phases, the match goes on from the next one.
   const pending =
     state.status === 'cleared'
@@ -178,7 +184,7 @@ function showMenu(): void {
   sound.playMusic('menu');
   const ended = save.pending && rules.settle(save.pr, save.pending);
   const worth = ended && { delta: ended.delta, rank: rules.rank(ended.newPr) };
-  Screens.menu(save, rules.rank(save.pr), worth, interrupted, { play, resume: start, quit: endMatch }, setSetting);
+  Screens.menu(save, rules.rank(save.pr), worth, interrupted, { play, resume: start, quit: endMatch, choosePlace: (place: Place) => writeSave(save, { place }) }, setSetting);
   interrupted = null;
 }
 

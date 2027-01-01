@@ -14,7 +14,7 @@ it('reads the configuration and the ranking', () => {
 });
 
 it('plays: moves, shoots, bombs and reports it all', () => {
-  const sim = rules.newMatch(1, 7);
+  const sim = rules.newMatch(1, 7, 'street');
   const before = sim.state();
   expect(before).toMatchObject({ phase: 1, status: 'running', hp: 100, holdSeconds: 10, phasesCleared: 0, boss: null });
   expect(before.width * before.depth).toBeGreaterThan(50 * 60);
@@ -39,10 +39,10 @@ it('plays: moves, shoots, bombs and reports it all', () => {
 
 it('continues a saved match on the same map', () => {
   const saved = { hp: 42.5, bombCooldown: 3, score: 5_000_000_000, kills: 640, rankedKills: 500, phaseKills: 199, medkits: 2, medkitIn: 1.5, fury: 12.5, minigunsTaken: 2, minigun: 0, fuel: 1, fuelIn: 30, cards: 0 };
-  const first = rules.newMatch(4, 77);
+  const first = rules.newMatch(4, 77, 'street');
   const map = first.blocks();
   first.free();
-  const sim = rules.newMatch(4, 77, saved);
+  const sim = rules.newMatch(4, 77, 'street', saved);
   expect(sim.state()).toMatchObject({ ...saved, phase: 4, status: 'running', phasesCleared: 3, held: 0 });
   expect(sim.blocks()).toEqual(map);
   sim.step({ ...still, heal: true });
@@ -57,7 +57,7 @@ it('continues a saved match on the same map', () => {
 
 it('takes the totals to the next phase', () => {
   const saved = { hp: 42.5, bombCooldown: 3, score: 90, kills: 9, rankedKills: 9, phaseKills: 9, medkits: 2, medkitIn: 12.5, fury: 7, minigunsTaken: 1, minigun: 5, fuel: 2, fuelIn: 9, cards: 0 };
-  const sim = rules.newMatch(4, 77, saved);
+  const sim = rules.newMatch(4, 77, 'street', saved);
   sim.enterPhase(6, 1);
   expect(sim.state()).toMatchObject({ ...saved, phaseKills: 0 });
   sim.free();
@@ -65,13 +65,13 @@ it('takes the totals to the next phase', () => {
 
 it('drops a minigun, hands it over and shoots with it', () => {
   const full = { hp: 100, bombCooldown: 0, score: 0, kills: 0, rankedKills: 0, phaseKills: 0, medkits: 0, medkitIn: 20, fury: 55, minigunsTaken: 2, minigun: 0, fuel: 1, fuelIn: 30, cards: 0 };
-  const waiting = rules.newMatch(1, 7, full);
+  const waiting = rules.newMatch(1, 7, 'street', full);
   waiting.step(still);
   expect(waiting.state()).toMatchObject({ fury: 55, furyNeeded: 55 });
   expect(waiting.minigun()!.timeLeft).toBeCloseTo(20);
   expect(waiting.takeEvents().map((e) => e.type)).toEqual(['landed']);
   waiting.free();
-  const armed = rules.newMatch(1, 7, { ...full, fury: 0, minigun: 5 });
+  const armed = rules.newMatch(1, 7, 'street', { ...full, fury: 0, minigun: 5 });
   armed.step({ ...still, firing: true });
   expect(armed.takeEvents()[0]).toMatchObject({ type: 'shot', heavy: true });
   expect(armed.state().minigun).toBe(4);
@@ -83,7 +83,7 @@ it('drops a minigun, hands it over and shoots with it', () => {
 
 it('finds fuel, lights a wall of fire and burns who touches it', () => {
   const ready = { hp: 100, bombCooldown: 0, score: 0, kills: 0, rankedKills: 0, phaseKills: 0, medkits: 0, medkitIn: 20, fury: 0, minigunsTaken: 0, minigun: 0, fuel: 1, fuelIn: 0, cards: 0 };
-  const sim = rules.newMatch(1, 7, ready);
+  const sim = rules.newMatch(1, 7, 'street', ready);
   const { x, z } = sim.state().player;
   const line = { from: { x: x - 5, z: z - 3 }, to: { x: x + 5, z: z - 4 } };
   sim.step({ ...still, light: line });
@@ -98,7 +98,7 @@ it('finds fuel, lights a wall of fire and burns who touches it', () => {
   sim.free();
 
   // The horde walks into a wall lit at the player's feet.
-  const horde = rules.newMatch(1, 7, ready);
+  const horde = rules.newMatch(1, 7, 'street', ready);
   let burning = false;
   let burned = false;
   for (let i = 0; i < 60 * 40 && !burned; i++) {
@@ -115,13 +115,13 @@ it('finds fuel, lights a wall of fire and burns who touches it', () => {
 });
 
 it('keeps 300 zombies well under the 16 ms of a frame', () => {
-  let sim = rules.newMatch(61, 9);
+  let sim = rules.newMatch(61, 9, 'street');
   const times: number[] = [];
   for (let i = 0; times.length < 600 && i < 6000; i++) {
     // Starts over whenever the horde kills the player.
     if (sim.state().status === 'dead') {
       sim.free();
-      sim = rules.newMatch(61, 9 + i);
+      sim = rules.newMatch(61, 9 + i, 'street');
     }
     const t = performance.now();
     sim.step({ ...still, aimX: Math.sin(i / 30) * 40, aimZ: Math.cos(i / 30) * 40, firing: true });
@@ -136,7 +136,7 @@ it('keeps 300 zombies well under the 16 ms of a frame', () => {
 });
 
 it('counts kills in a row', () => {
-  const sim = rules.newMatch(1, 7);
+  const sim = rules.newMatch(1, 7, 'street');
   expect(sim.state().streak).toEqual({ kills: 0, times: 1, left: 0 });
   let best = sim.state().streak;
   for (let i = 0; i < 60 * 40 && sim.state().status === 'running' && best.kills < 2; i++) {
@@ -158,7 +158,7 @@ it('brings a boss that charges and one that calls the dead', () => {
   for (const [phase, kind, events, acts] of fights) {
     const seen = new Set<string>();
     for (let seed = 1; seed < 9; seed++) {
-      const sim = rules.newMatch(phase, seed);
+      const sim = rules.newMatch(phase, seed, 'street');
       expect(sim.state().boss).toMatchObject({ kind, act: 'walk', progress: 0 });
       expect(rules.config.zombies[kind].height).toBeGreaterThan(rules.config.zombies.tank.height);
       for (let i = 0; i < 60 * 40 && sim.state().status === 'running'; i++) {
@@ -176,7 +176,7 @@ it('brings a boss that charges and one that calls the dead', () => {
 });
 
 it('brings a boss that spits acid', () => {
-  const sim = rules.newMatch(5, 7);
+  const sim = rules.newMatch(5, 7, 'street');
   const { boss } = sim.state();
   expect(boss!.hp).toBe(boss!.maxHp);
   expect(sim.zombies().filter((z) => z.kind === 'boss')).toHaveLength(1);
@@ -187,7 +187,7 @@ it('brings a boss that spits acid', () => {
   let puddle = 0;
   // Who stands still may die to the others before the acid lands, so it takes a few matches.
   for (let seed = 1; seed < 9; seed++) {
-    const match = rules.newMatch(5, seed);
+    const match = rules.newMatch(5, seed, 'street');
     for (let i = 0; i < 60 * 40 && match.state().status === 'running'; i++) {
       match.step(still);
       for (const e of match.takeEvents()) seen.add(e.type);
@@ -209,14 +209,14 @@ it('offers cards, takes one and keeps it', () => {
   const offer = rules.offer(2, 0, 5);
   expect(offer).toHaveLength(3);
   for (const card of offer) expect(CARDS).toContain(card.name);
-  const sim = rules.newMatch(2, 5);
+  const sim = rules.newMatch(2, 5, 'street');
   expect(sim.state()).toMatchObject({ cards: 0, bombRecharge: 8, fuelCarried: 2, minigunShots: 300, fuel: 0 });
   for (const card of ['bomber', 'tank', 'barrel', 'barrel', 'napalm', 'napalm'] as const) sim.takeCard(card);
   const { cards, ...state } = sim.state();
   expect(state).toMatchObject({ bombRecharge: 6.5, fuelCarried: 3, minigunShots: 500, fuel: 1 });
   const taken = [{ name: 'bomber', level: 1 }, { name: 'napalm', level: 1 }, { name: 'tank', level: 1 }, { name: 'barrel', level: 2 }];
   expect(takenCards(cards)).toEqual(taken);
-  const again = rules.newMatch(3, 5, { ...state, cards, fuel: 3, minigun: 450 });
+  const again = rules.newMatch(3, 5, 'street', { ...state, cards, fuel: 3, minigun: 450 });
   expect(again.state()).toMatchObject({ cards, fuel: 3, minigun: 450 });
   const all = Array.from({ length: 40 }, (_, seed) => rules.offer(9, cards, seed)).flat();
   expect(all.find((card) => card.name === 'barrel')).toEqual({ name: 'barrel', level: 2, most: 3 });
@@ -224,4 +224,12 @@ it('offers cards, takes one and keeps it', () => {
   again.step({ ...still, bomb: { x: 0, z: 0 } });
   sim.free();
   again.free();
+});
+
+it('plays in the cemetery, and gives its graves', () => {
+  const sim = rules.newMatch(4, 21, 'cemetery');
+  expect(sim.scene).toBe('cemetery');
+  const graves = sim.graves();
+  expect(graves.length).toBeGreaterThan(3);
+  for (const { dx, dz } of graves) expect(Math.hypot(dx, dz)).toBeCloseTo(1);
 });

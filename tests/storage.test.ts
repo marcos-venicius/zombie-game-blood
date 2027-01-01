@@ -27,3 +27,12 @@ it('keeps what it has when the storage is empty or blocked', () => {
   writeSave(save, { volume: 0.5 });
   expect(save).toMatchObject({ pr: 120, volume: 0.5 });
 });
+
+it('keeps the chosen place, and where the saved match is', () => {
+  expect(loadSave().place).toBe('random');
+  writeSave(loadSave(), { place: 'cemetery' });
+  expect(loadSave().place).toBe('cemetery');
+  // Saved before there was a choice.
+  expect(loadSave({ pending: { phase: 3 } }).pending?.scene).toBe('street');
+  expect(loadSave({ place: 'moon', pending: { phase: 3, scene: 'cemetery' } })).toMatchObject({ place: 'random', pending: { scene: 'cemetery' } });
+});

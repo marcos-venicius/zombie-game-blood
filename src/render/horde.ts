@@ -3,7 +3,7 @@ import type { Walker } from './models';
 
 /** Reads each vertex of the walk from a texture, so the graphics card animates hundreds of zombies by itself. */
 const HEAD = /* glsl */ `
-attribute vec2 pose; // x: frame of the walk, y: how far it has evaporated
+attribute vec3 pose; // x: frame of the walk, y: how far it has evaporated, z: how far it has climbed out of its grave
 uniform sampler2D walkPositions;
 uniform sampler2D walkNormals;
 varying float vFade;
@@ -14,17 +14,24 @@ vec3 walkAt(sampler2D walk, float frame) {
 vec3 walkPosition() {
   float next = mod(floor(pose.x) + 1.0, WALK_FRAMES);
   return mix(walkAt(walkPositions, floor(pose.x)), walkAt(walkPositions, next), fract(pose.x));
+}
+/** The climb comes after the walk in the texture, and ends in it. */
+vec3 climbAt(sampler2D walk, vec3 walking) {
+  if (pose.z >= 1.0 || CLIMB_FRAMES == 0.0) return walking;
+  float frame = pose.z * (CLIMB_FRAMES - 1.001);
+  vec3 climbing = mix(walkAt(walk, WALK_FRAMES + floor(frame)), walkAt(walk, WALK_FRAMES + floor(frame) + 1.0), fract(frame));
+  return mix(climbing, walking, smoothstep(0.86, 1.0, pose.z));
 }`;
 
 function animate(material: THREE.Material, walker: Walker): void {
-  material.defines = { ...material.defines, WALK_ROWS: walker.rows, WALK_FRAMES: `${walker.frames}.0` };
+  material.defines = { ...material.defines, WALK_ROWS: walker.rows, WALK_FRAMES: `${walker.frames}.0`, CLIMB_FRAMES: `${walker.climb}.0` };
   material.onBeforeCompile = (shader) => {
     shader.uniforms.walkPositions = { value: walker.positions };
     shader.uniforms.walkNormals = { value: walker.normals };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${HEAD}`)
-      .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = walkAt(walkNormals, floor(pose.x));')
-      .replace('#include <begin_vertex>', 'vec3 transformed = walkPosition();\nvFade = pose.y;\nvLocal = position;');
+      .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = climbAt(walkNormals, walkAt(walkNormals, floor(pose.x)));')
+      .replace('#include <begin_vertex>', 'vec3 transformed = climbAt(walkPositions, walkPosition());\nvFade = pose.y;\nvLocal = position;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vFade;\nvarying vec3 vLocal;')
       .replace(
@@ -43,7 +50,7 @@ export class HordeMesh {
   private count = 0;
 
   constructor(readonly walker: Walker, private readonly capacity: number) {
-    this.pose = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 2), 2);
+    this.pose = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
     this.pose.setUsage(THREE.DynamicDrawUsage);
     walker.geometry.setAttribute('pose', this.pose);
     const material = new THREE.MeshLambertMaterial({ map: walker.map });
@@ -66,12 +73,12 @@ export class HordeMesh {
     this.count = 0;
   }
 
-  /** `cycle` counts walk cycles; only its fraction matters. */
-  add(transform: THREE.Matrix4, tint: THREE.Color, cycle: number, fade: number): void {
+  /** `cycle` counts walk cycles; only its fraction matters. `risen` is below 1 while it climbs out of a grave. */
+  add(transform: THREE.Matrix4, tint: THREE.Color, cycle: number, fade: number, risen = 1): void {
     if (this.count >= this.capacity) return;
     this.mesh.setMatrixAt(this.count, transform);
     this.mesh.setColorAt(this.count, tint);
-    this.pose.setXY(this.count, (cycle - Math.floor(cycle)) * (this.walker.frames - 0.001), fade);
+    this.pose.setXYZ(this.count, (cycle - Math.floor(cycle)) * (this.walker.frames - 0.001), fade, risen);
     this.count++;
   }
 

@@ -39,6 +39,8 @@ pub struct Zombie {
     /// Seconds left to live once on fire, or 0 when not burning.
     burning: f64 = 0.0
     sees_player: bool = false
+    /// Seconds left climbing out of a grave, towards where it looks. Until then it can't walk or hurt.
+    rising: f64 = 0.0
 }
 
 @derive(Copy)
@@ -95,10 +97,10 @@ pub struct Burst {
     time_left: f64 = BURST_DELAY
 }
 
-/// An opening in a building, which lets a few zombies out.
+/// An opening in a building, or a grave, which lets a few zombies out.
 @derive(Copy)
 pub struct Portal {
-    /// On the wall, and the direction it faces.
+    /// On the wall, and the direction it faces. A grave has its middle here, and the way from the head to the feet.
     at: Point
     dx: f64
     dz: f64
@@ -106,10 +108,14 @@ pub struct Portal {
     /// How many come out in all, and how many already did.
     group: u32
     released: u32 = 0
+    grave: bool = false
 }
 
 /// Seconds it stays open.
-pub fn Portal.seconds(p: Portal) -> f64 { PORTAL_WARNING + p.group.to_f64() * PORTAL_RELEASE + PORTAL_CLOSING }
+pub fn Portal.seconds(p: Portal) -> f64 {
+    if p.grave { return PORTAL_WARNING + p.group.to_f64() * GRAVE_RELEASE + RISE_SECONDS + PORTAL_CLOSING }
+    PORTAL_WARNING + p.group.to_f64() * PORTAL_RELEASE + PORTAL_CLOSING
+}
 
 /// A medkit, a can of fuel or a minigun, floating in place until the player touches it or its time ends.
 @derive(Copy)
@@ -185,6 +191,8 @@ pub enum Event {
 /// Match totals, carried from one phase to the next.
 @derive(Copy)
 pub struct Totals {
+    /// The same for the whole match.
+    scene: Scene = .Street
     hp: f64 = PLAYER_HP
     score: u64 = 0
     kills: u32 = 0
@@ -286,7 +294,7 @@ pub struct Sim {
 }
 
 pub fn Sim.new(phase: u32, seed: u32, totals: Totals) -> Sim {
-    let map = generate_map(phase, seed)
+    let map = generate_map(totals.scene, phase, seed)
     let start = map.start
     let s = Sim {
         phase
@@ -517,6 +525,7 @@ fn move_bullets(mut s: Sim) {
             let reach = wall
             let target: Option<u64> = .None
             for j in 0..s.zombies.len() {
+                if s.zombies[j].rising > RISE_HIDDEN { continue }
                 let .Some(d) = s.zombies[j].body.cast(b.at, b.dx, b.dz) else { continue }
                 if d > reach || s.zombies[j].id == b.passed[0] || s.zombies[j].id == b.passed[1] { continue }
                 reach = d
@@ -691,6 +700,14 @@ fn steer_horde(mut s: Sim) {
         let z = s.zombies[i]
         z.since_hit += STEP
         z.attack_in -= STEP
+        if z.rising > 0.0 {
+            let pace = if z.rising < RISE_CRAWL { RISE_SPEED } else { 0.0 }
+            z.rising -= STEP
+            z.body.vx = z.yaw.sin() * pace
+            z.body.vz = z.yaw.cos() * pace
+            s.zombies[i] = z
+            continue
+        }
         let busy = s.act != .Walk && z.kind.is_boss()
         let tx = player.x - z.body.x
         let tz = player.z - z.body.z
@@ -744,11 +761,47 @@ fn walk(mut s: Sim) {
     for i in 0..s.zombies.len() {
         let body = s.zombies[i].body
         s.zombies[i].before = body.at()
+        // Nobody gets in the way of those still climbing.
+        if s.zombies[i].rising > 0.0 {
+            body.radius = 0.05
+            body.mass = 1000000.0
+        }
         s.crowd.walkers.push(body)
     }
     s.crowd.step(s.map, STEP)
+    for p in s.portals {
+        if !p.grave || p.age < PORTAL_WARNING * 0.6 || p.seconds() - p.age < PORTAL_CLOSING * 0.5 { continue }
+        avoid_grave(p, mut s.crowd.walkers[0])
+        for i in 0..s.zombies.len() {
+            if s.zombies[i].rising <= 0.0 && !s.zombies[i].kind.is_boss() { avoid_grave(p, mut s.crowd.walkers[i + 1]) }
+        }
+    }
     s.player.body = s.crowd.walkers[0]
-    for i in 0..s.zombies.len() { s.zombies[i].body = s.crowd.walkers[i + 1] }
+    for i in 0..s.zombies.len() {
+        let spec = s.zombies[i].kind.spec()
+        s.zombies[i].body = Walker { radius: spec.radius, mass: spec.mass, ..s.crowd.walkers[i + 1] }
+    }
+}
+
+/// Keeps someone from walking over an open grave.
+fn avoid_grave(p: Portal, mut w: Walker) {
+    let x = w.x - p.at.x
+    let z = w.z - p.at.z
+    let along = x * p.dx + z * p.dz
+    let aside = x * p.dz - z * p.dx
+    let long = GRAVE_LONG + 0.2 - along.abs()
+    let wide = GRAVE_WIDE + 0.2 - aside.abs()
+    if long <= 0.0 || wide <= 0.0 { return }
+    // By the nearest side, and not all at once.
+    if wide < long {
+        let out = wide.min(0.12) * (if aside < 0.0 { -1.0 } else { 1.0 })
+        w.x += p.dz * out
+        w.z -= p.dx * out
+    } else {
+        let out = long.min(0.12) * (if along < 0.0 { -1.0 } else { 1.0 })
+        w.x += p.dx * out
+        w.z += p.dz * out
+    }
 }
 
 fn attack_player(mut s: Sim) {
@@ -757,7 +810,7 @@ fn attack_player(mut s: Sim) {
     let player = s.player.body.at()
     for i in 0..s.zombies.len() {
         let z = s.zombies[i]
-        if z.attack_in > 0.0 || (s.act != .Walk && z.kind.is_boss()) { continue }
+        if z.attack_in > 0.0 || z.rising > 0.0 || (s.act != .Walk && z.kind.is_boss()) { continue }
         if z.body.at().distance(player) > z.body.radius + PLAYER_RADIUS + 0.2 { continue }
         if z.kind == .Bloater {
             set_off(mut s, i)
@@ -976,8 +1029,13 @@ fn keep_spawning(mut s: Sim) {
 }
 
 /// Where the portals can open: the two sides of the street and its far end. The near end has no buildings.
+/// In the cemetery, any of the graves.
 fn portal_places(map: GameMap) -> Vec<Portal> {
     let places: Vec<Portal> = []
+    if map.scene == .Cemetery {
+        for g in map.graves { places.push(Portal { at: g.at, dx: g.dx, dz: g.dz, group: 0, grave: true }) }
+        return places
+    }
     let side = map.half_x()
     let end = map.half_z()
     let z = PORTAL_SPACING - end
@@ -1044,23 +1102,50 @@ fn update_portals(mut s: Sim) {
     for i in 0..s.portals.len() {
         s.portals[i].age += STEP
         let p = s.portals[i]
-        if p.released >= p.group || p.age < PORTAL_WARNING + p.released.to_f64() * PORTAL_RELEASE { continue }
+        let every = if p.grave { GRAVE_RELEASE } else { PORTAL_RELEASE }
+        if p.released >= p.group || p.age < PORTAL_WARNING + p.released.to_f64() * every { continue }
         s.portals[i].released += 1
+        if p.grave {
+            climb_out(mut s, p)
+            continue
+        }
         // Not always in the middle of the opening.
         let aside = (s.rng.next() - 0.5) * 1.6
-        come_out(mut s, Point { x: p.at.x + p.dx * 0.9 + p.dz * aside, z: p.at.z + p.dz * 0.9 + p.dx * aside })
+        let _ = come_out(mut s, Point { x: p.at.x + p.dx * 0.9 + p.dz * aside, z: p.at.z + p.dz * 0.9 + p.dx * aside })
     }
     s.portals.retain { p => p.age < p.seconds() }
 }
 
+/// One more climbs over a side of the grave. They take turns along it, so they don't come up through each other.
+fn climb_out(mut s: Sim, p: Portal) {
+    let places: [f64; 3] = [-0.65, 0.65, 0.0]
+    let along = places[(p.released % 3).to_u64()] + (s.rng.next() - 0.5) * 0.2
+    let player = s.player.body.at()
+    let near = if (player.x - p.at.x) * p.dz - (player.z - p.at.z) * p.dx < 0.0 { -1.0 } else { 1.0 }
+    // Two of each three to the side of the player, if nothing stands there.
+    let way = if p.released % 3 == 1 { -near } else { near }
+    let middle = Point { x: p.at.x + p.dx * along, z: p.at.z + p.dz * along }
+    let free = true
+    let steps: [f64; 2] = [1.1, 1.7]
+    for far in steps {
+        let out = Point { x: middle.x + p.dz * way * far, z: middle.z - p.dx * way * far }
+        if s.map.cells[s.map.cell_of(out).to_u64()] != 0 { free = false }
+    }
+    if !free { way = -way }
+    let spot = Point { x: middle.x + p.dz * way * 0.3, z: middle.z - p.dx * way * 0.3 }
+    let .Some(i) = come_out(mut s, spot) else { return }
+    s.zombies[i].rising = RISE_SECONDS
+    s.zombies[i].yaw = (p.dz * way).atan2(-p.dx * way)
+}
+
 /// A new zombie or, with the map full, the farthest of those left behind, as long as nobody sees it go.
-fn come_out(mut s: Sim, spot: Point) {
+fn come_out(mut s: Sim, spot: Point) -> Option<u64> {
     let more = if s.boss_hp > 0.0 { CALL_ALIVE } else { (s.level.target_alive.to_f64() * PORTAL_EXTRA).to_u64() }
     let limit = std.num.min(MAX_ALIVE, s.level.target_alive + more)
     if s.zombies.len() < limit {
         let kind = s.pick_kind()
         s.put(kind, spot)
-        return
+        return .Some(s.zombies.len() - 1)
     }
     let player = s.player.body.at()
     let farthest: Option<u64> = .None
@@ -1072,12 +1157,13 @@ fn come_out(mut s: Sim, spot: Point) {
         distance = d
         farthest = .Some(i)
     }
-    let .Some(i) = farthest else { return }
+    let .Some(i) = farthest else { return .None }
     s.zombies[i].body.x = spot.x
     s.zombies[i].body.z = spot.z
     s.zombies[i].body.vx = 0.0
     s.zombies[i].body.vz = 0.0
     s.zombies[i].before = spot
+    .Some(i)
 }
 
 fn use_medkit(mut s: Sim, input: Input) {

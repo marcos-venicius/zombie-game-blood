@@ -189,6 +189,16 @@ pub const PORTAL_IMPATIENT: f64 = 6.0
 pub const PORTAL_WARNING: f64 = 1.6
 pub const PORTAL_RELEASE: f64 = 0.35
 pub const PORTAL_CLOSING: f64 = 1.0
+/// Half of the sides of an open grave, in meters.
+pub const GRAVE_WIDE: f64 = 0.7
+pub const GRAVE_LONG: f64 = 1.25
+/// Zombies leave a grave one at a time, and take a while to climb. Nobody can shoot them while this much is left, still underground.
+pub const GRAVE_RELEASE: f64 = 0.5
+pub const RISE_SECONDS: f64 = 1.7
+pub const RISE_HIDDEN: f64 = 1.15
+/// Seconds left when they start to crawl away from the hole, and how fast.
+pub const RISE_CRAWL: f64 = 0.95
+pub const RISE_SPEED: f64 = 1.1
 /// Meters between two places where one can open, halfway between the street lamps.
 pub const PORTAL_SPACING: f64 = 16.0
 /// It never opens closer to the player than this, and prefers to be this far.

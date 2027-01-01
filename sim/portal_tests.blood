@@ -105,3 +105,59 @@ test "the boss fights without portals" {
     run(mut s, 40.0)
     assert s.portals.len() == 0
 }
+
+test "in the cemetery they come out of the graves, for the whole match" {
+    for seed in 0..20u32 {
+        let first = zombie.Sim.new(1, seed + 1, zombie.Totals { scene: .Cemetery })
+        let s = zombie.Sim.new(2 + seed % 3, seed * 31 + 1, first.totals)
+        assert s.map.scene == .Cemetery
+        let _ = until_open(mut s, 30.0)
+        assert s.portals.len() == zombie.PORTALS_AT_ONCE
+        for p in s.portals {
+            let found = false
+            for g in s.map.graves { if g.at.distance(p.at) == 0.0 { found = true } }
+            assert found && p.at.distance(s.player.body.at()) >= zombie.PORTAL_NEAREST
+        }
+        let before = s.next_id
+        let alive = s.zombies.len()
+        run(mut s, zombie.PORTAL_WARNING + 1.0)
+        assert s.zombies.len() > alive || s.next_id > before
+    }
+}
+
+test "the summoner finds enough graves" {
+    for seed in 0..20u32 {
+        let s = zombie.Sim.new(15, seed * 13 + 1, zombie.Totals { scene: .Cemetery })
+        let took: f64 = 0.0
+        while s.portals.len() == 0 && took < 30.0 {
+            s.totals.hp = zombie.PLAYER_HP
+            s.step(still())
+            took += zombie.STEP
+        }
+        assert s.portals.len() == zombie.CALL_PORTALS
+    }
+}
+
+test "they climb out of the grave before they walk, and nobody walks over it" {
+    for seed in 0..12u32 {
+        let s = zombie.Sim.new(1, seed * 7 + 2, zombie.Totals { scene: .Cemetery })
+        let _ = until_open(mut s, 30.0)
+        let first = s.next_id
+        let grave = s.portals[0]
+        run(mut s, zombie.PORTAL_WARNING + 0.1)
+        let climbing: u64 = 0
+        for z in s.zombies { if z.rising > 0.0 { climbing += 1 } }
+        assert climbing == zombie.PORTALS_AT_ONCE
+        run(mut s, zombie.RISE_SECONDS)
+        for z in s.zombies {
+            if z.rising > 0.0 { continue }
+            let x = z.body.x - grave.at.x
+            let y = z.body.z - grave.at.z
+            let along = (x * grave.dx + y * grave.dz).abs()
+            let aside = (x * grave.dz - y * grave.dx).abs()
+            assert along > zombie.GRAVE_LONG - 0.15 || aside > zombie.GRAVE_WIDE - 0.15
+        }
+        run(mut s, grave.seconds())
+        for z in s.zombies { if z.id == first { assert z.rising <= 0.0 } }
+    }
+}

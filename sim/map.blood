@@ -55,7 +55,25 @@ pub struct Block {
     height: f64
 }
 
+/// Where a match happens. The browser sends its number.
+@derive(Copy, Eq, Show)
+pub enum Scene {
+    Street
+    Cemetery
+}
+
+pub fn scene_from(number: u32) -> Scene { if number == 1 { Scene.Cemetery } else { Scene.Street } }
+
+/// A mound of earth that the dead can climb out of. Everyone walks over it. `dx` and `dz` point from the head to the feet.
+@derive(Copy)
+pub struct Grave {
+    at: Point
+    dx: f64
+    dz: f64
+}
+
 pub struct GameMap {
+    scene: Scene
     /// Width and depth of the arena, in 1 m cells.
     cols: i64
     rows: i64
@@ -63,6 +81,8 @@ pub struct GameMap {
     /// For each cell, row by row: 0 when free, or the number of its obstacle counting from 1.
     cells: Vec<u32>
     blocks: Vec<Block>
+    /// Only in the cemetery.
+    graves: Vec<Grave>
     start: Point
     goal: Point
 }
@@ -102,13 +122,13 @@ const BOSS_GAP: i64 = 4
 pub enum Layout {
     /// A bit of everything, anywhere.
     Scattered
-    /// Rows of stopped traffic along the avenue.
+    /// Rows of stopped traffic along the avenue, or of headstones in the cemetery.
     Jam
-    /// Blocks of containers with streets between them.
+    /// Blocks of containers, or of mausoleums, with streets between them.
     Yard
-    /// Lines of barriers from side to side, with openings.
+    /// Lines of barriers, or broken walls, from side to side, with openings.
     Barricades
-    /// Open in the middle, crowded around.
+    /// Open in the middle, crowded around. In the cemetery, a statue stands there.
     Square
     /// Where the boss waits: wide open, with some cover.
     Arena
@@ -122,6 +142,8 @@ struct Plot {
     height: f64
 }
 
+/// The browser tells headstones from walls by their height.
+const HEADSTONE: f64 = 1.3
 const LOW: f64 = 1.6
 const CAR: f64 = 2.0
 const TALL: f64 = 3.0
@@ -239,7 +261,109 @@ fn Builder.barricades(mut b: Builder) {
     }
 }
 
-pub fn generate_map(phase: u32, seed: u32) -> GameMap {
+/// What the cemetery has for `scatter`: trees and statues, tombs, headstones, walls and mausoleums.
+fn Builder.bury(mut b: Builder, area: f64, middle: f64) {
+    let cells = (b.map.cols * b.map.rows).to_f64()
+    let target = (cells / area).round().to_u64()
+    for _ in 0..(cells / 10.0).round().to_u64() {
+        if b.map.blocks.len() >= target { break }
+        let roll = b.rng.next()
+        let across = b.rng.next() < 0.5
+        // Trees on 2 by 2, statues on 3 by 3, and a single tomb on 2 by 3.
+        let long = b.rng.between(2, 3)
+        let thin: i64 = if long == 3 && b.rng.next() < 0.25 { 3 } else { 2 }
+        let height = LOW
+        if roll >= 0.86 {
+            long = b.rng.between(6, 8)
+            thin = b.rng.between(5, 6)
+            height = TALL
+        } else if roll >= 0.74 {
+            long = b.rng.between(6, 10)
+            thin = 1
+            height = CAR
+        } else if roll >= 0.36 {
+            long = b.rng.between(4, 9)
+            thin = 1
+            height = HEADSTONE
+        } else if roll >= 0.26 {
+            // Tombs side by side.
+            long = b.rng.between(5, 8)
+        }
+        let width = if across { long } else { thin }
+        let depth = if across { thin } else { long }
+        let col = b.rng.between(b.gap, b.map.cols - b.gap - width)
+        let row = b.rng.between(b.gap, b.map.rows - b.gap - depth)
+        let x = ((col * 2 + width).to_f64() / b.map.cols.to_f64() - 1.0) / middle.max(0.001)
+        let z = ((row * 2 + depth).to_f64() / b.map.rows.to_f64() - 1.0) / middle.max(0.001)
+        if x * x + z * z < 1.0 { continue }
+        let _ = b.place(Plot { col, row, width, depth, height })
+    }
+}
+
+/// Lines of headstones facing the near end, with room for a grave in front of each.
+fn Builder.field(mut b: Builder) {
+    let row = b.rng.between(4, 7)
+    while row + 4 < b.map.rows {
+        let col = b.rng.between(3, 7)
+        while col + 4 < b.map.cols {
+            let long = b.rng.between(4, 10)
+            if b.rng.next() < 0.66 { let _ = b.place(Plot { col, row, width: long, depth: 1, height: HEADSTONE }) }
+            col += long + b.rng.between(3, 6)
+        }
+        row += b.rng.between(5, 7)
+    }
+}
+
+/// Whether nothing stands on a grave there, nor is it on another, on the X or where the player starts.
+fn GameMap.has_room(m: GameMap, g: Grave) -> bool {
+    let wide = 0.55 + g.dx.abs() * 0.6
+    let deep = 0.55 + g.dz.abs() * 0.6
+    if g.at.x.abs() + wide > m.half_x() - 1.0 || g.at.z.abs() + deep > m.half_z() - 1.0 { return false }
+    for row in (g.at.z - deep + m.half_z()).floor().to_i64()..((g.at.z + deep + m.half_z()).floor().to_i64() + 1) {
+        for col in (g.at.x - wide + m.half_x()).floor().to_i64()..((g.at.x + wide + m.half_x()).floor().to_i64() + 1) {
+            if m.is_blocked(row, col) { return false }
+        }
+    }
+    for other in m.graves { if other.at.distance(g.at) < 2.0 { return false } }
+    g.at.distance(m.goal) > 5.0 && g.at.distance(m.start) > 5.0
+}
+
+/// One grave for every other headstone, and more without a stone where there would be none nearby.
+fn Builder.dig(mut b: Builder) {
+    for i in 0..b.map.blocks.len() {
+        let block = b.map.blocks[i]
+        if block.height != HEADSTONE { continue }
+        let across = block.width > block.depth
+        let long = block.width.max(block.depth)
+        let at = 1.0 - long / 2.0
+        while at < long / 2.0 {
+            let grave = if across {
+                Grave { at: Point { x: block.x + at, z: block.z + 1.85 }, dx: 0.0, dz: 1.0 }
+            } else {
+                Grave { at: Point { x: block.x + 1.85, z: block.z + at }, dx: 1.0, dz: 0.0 }
+            }
+            if b.rng.next() < 0.7 && b.map.has_room(grave) { b.map.graves.push(grave) }
+            at += 2.1
+        }
+    }
+    let end = b.map.half_z()
+    let side = b.map.half_x()
+    let z = 6.0 - end
+    while z < end - 3.0 {
+        let x = 6.0 - side
+        while x < side - 3.0 {
+            let spot = Point { x: x + b.rng.next() * 4.0 - 2.0, z: z + b.rng.next() * 4.0 - 2.0 }
+            let lonely = true
+            for other in b.map.graves { if other.at.distance(spot) < 9.0 { lonely = false } }
+            let grave = if b.rng.next() < 0.7 { Grave { at: spot, dx: 0.0, dz: 1.0 } } else { Grave { at: spot, dx: 1.0, dz: 0.0 } }
+            if lonely && b.map.has_room(grave) { b.map.graves.push(grave) }
+            x += 10.0
+        }
+        z += 10.0
+    }
+}
+
+pub fn generate_map(scene: Scene, phase: u32, seed: u32) -> GameMap {
     let rng = Rng { state: seed }
     let boss = is_boss_phase(phase)
     let layout = if boss { Layout.Arena } else {
@@ -263,8 +387,32 @@ pub fn generate_map(phase: u32, seed: u32) -> GameMap {
     let half_z = rows.to_f64() / 2.0
     let start = Point { x: (rng.next() - 0.5) * side, z: half_z - 8.0 }
     let goal = Point { x: (rng.next() - 0.5) * side, z: 11.0 - half_z }
-    let map = GameMap { cols, rows, layout, cells: Vec.filled((cols * rows).to_u64(), 0), blocks: [], start, goal }
+    let map = GameMap { scene, cols, rows, layout, cells: Vec.filled((cols * rows).to_u64(), 0), blocks: [], graves: [], start, goal }
     let b = Builder { map: move map, rng: move rng, gap: if boss { BOSS_GAP } else { GAP } }
+    if scene == .Cemetery {
+        match layout {
+            .Scattered => b.bury(85.0, 0.0)
+            .Jam => {
+                b.field()
+                b.bury(75.0, 0.0)
+            }
+            .Yard => {
+                b.yard()
+                b.bury(90.0, 0.0)
+            }
+            .Barricades => {
+                b.barricades()
+                b.bury(80.0, 0.0)
+            }
+            .Square => {
+                let _ = b.place(Plot { col: cols / 2 - 1, row: rows / 2 - 1, width: 3, depth: 3, height: LOW })
+                b.bury(85.0, 0.5)
+            }
+            .Arena => b.bury(300.0, 0.25)
+        }
+        b.dig()
+        return b.map
+    }
     match layout {
         .Scattered => b.scatter(95.0, 0.0)
         .Jam => {

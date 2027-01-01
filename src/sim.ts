@@ -8,7 +8,7 @@ interface Exports {
   __wasm_call_ctors?(): void;
   /** Returns 0 when there is no memory left. */
   blood_alloc(bytes: number, align: number): number;
-  game_new(phase: number, seed: number): bigint;
+  game_new(phase: number, seed: number, scene: number): bigint;
   game_enter_phase(game: bigint, phase: number, seed: number): number;
   game_restore(
     game: bigint, hp: number, bombCooldown: number, score: number, kills: number, rankedKills: number, phaseKills: number,
@@ -36,11 +36,16 @@ interface Exports {
   game_spits(game: bigint, out: number, length: number): number;
   game_puddles(game: bigint, out: number, length: number): number;
   game_portals(game: bigint, out: number, length: number): number;
+  game_graves(game: bigint, out: number, length: number): number;
   game_events(game: bigint, out: number, length: number): number;
   game_config(out: number, length: number): number;
   rank_info(pr: number, out: number, length: number): number;
   rank_settle(pr: number, phasesCleared: number, rankedKills: number, score: number, out: number, length: number): number;
 }
+
+/** Where a match can happen, in the order of sim/map.blood. */
+export const SCENES = ['street', 'cemetery'] as const;
+export type SceneName = (typeof SCENES)[number];
 
 export const KINDS = ['common', 'runner', 'tank', 'boss', 'bloater', 'charger', 'summoner'] as const;
 export type ZombieKind = (typeof KINDS)[number];
@@ -137,6 +142,8 @@ export interface Zombie extends Point {
   sinceHit: number;
   /** Seconds left to live once on fire, or 0 when not burning. */
   burning: number;
+  /** How far out of its grave it has climbed, from 0 to 1. The ones that walk have 1. */
+  risen: number;
 }
 
 export interface Corpse extends Point {
@@ -174,7 +181,13 @@ export interface Puddle extends Item {
   seconds: number;
 }
 
-/** An opening in a building. `dx` and `dz` are the way it faces. */
+/** A mound the dead can climb out of. `dx` and `dz` go from the head to the feet. */
+export interface Grave extends Point {
+  dx: number;
+  dz: number;
+}
+
+/** An opening in a building, and `dx` and `dz` are the way it faces. In the cemetery, one of the graves. */
 export interface Portal {
   x: number;
   z: number;
@@ -230,7 +243,7 @@ export interface Settlement {
   delta: number;
 }
 
-/** Room for the longest list: 300 zombies of 10 columns, with slack for a stall full of events. */
+/** Room for the longest list: 300 zombies of 11 columns, with slack for a stall full of events. */
 const BUFFER_NUMBERS = 8192;
 
 export type Rules = Awaited<ReturnType<typeof loadRules>>;
@@ -294,8 +307,8 @@ export async function loadRules(wasm: BufferSource) {
   };
 
   /** Starts a match, or continues a saved one. Only one runs at a time, so free() the previous one first. */
-  const newMatch = (phase: number, seed: number, from?: Progress) => {
-    const game = e.game_new(phase, seed);
+  const newMatch = (phase: number, seed: number, scene: SceneName, from?: Progress) => {
+    const game = e.game_new(phase, seed, SCENES.indexOf(scene));
     if (!game) throw new Error('No memory for the match');
     if (from) e.game_restore(game, from.hp, from.bombCooldown, from.score, from.kills, from.rankedKills, from.phaseKills, from.medkits, from.medkitIn, from.fury, from.minigunsTaken, from.minigun, from.fuel, from.fuelIn, from.cards);
 
@@ -307,6 +320,7 @@ export async function loadRules(wasm: BufferSource) {
     };
 
     return {
+      scene,
       state() {
         e.game_state(game, buffer, BUFFER_NUMBERS);
         const s = doubles();
@@ -370,10 +384,11 @@ export async function loadRules(wasm: BufferSource) {
       },
       blocks: () =>
         list<Block>(e.game_blocks, 5, (v, a) => ({ x: v[a], z: v[a + 1], width: v[a + 2], depth: v[a + 3], height: v[a + 4] })),
+      graves: () => list<Grave>(e.game_graves, 4, (v, a) => ({ x: v[a], z: v[a + 1], dx: v[a + 2], dz: v[a + 3] })),
       zombies: () =>
-        list<Zombie>(e.game_zombies, 10, (v, a) => ({
+        list<Zombie>(e.game_zombies, 11, (v, a) => ({
           kind: KINDS[v[a]], x: v[a + 1], z: v[a + 2], prevX: v[a + 3], prevZ: v[a + 4],
-          yaw: v[a + 5], id: v[a + 6], speed: v[a + 7], sinceHit: v[a + 8], burning: v[a + 9],
+          yaw: v[a + 5], id: v[a + 6], speed: v[a + 7], sinceHit: v[a + 8], burning: v[a + 9], risen: v[a + 10],
         })),
       corpses: () =>
         list<Corpse>(e.game_corpses, 10, (v, a) => ({

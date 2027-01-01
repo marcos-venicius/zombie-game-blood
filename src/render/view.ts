@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { KINDS, isBoss, type Block, type Bomb, type Config, type Item, type Line, type Sim, type SimEvent, type State, type ZombieKind } from '../sim';
+import { KINDS, isBoss, type SceneName, type Block, type Bomb, type Config, type Item, type Line, type Sim, type SimEvent, type State, type ZombieKind } from '../sim';
 import { isNight } from '../phase';
 import { ACID, Acid } from './acid';
 import { Flames } from './flames';
@@ -8,9 +8,12 @@ import { createLamp, createTrail, glowDay, glowTime, setTrail } from './glow';
 import { HordeMesh } from './horde';
 import { AFTER_GHOST, createBombModel, createFuelModel, createMedkitModel, createMinigunItem, createMinigunModel, type Assets, type ItemModel } from './models';
 import { Particles } from './particles';
+import { CemeteryBuilder } from './cemetery';
+import { Graves } from './graves';
 import { Portals } from './portals';
+import { dispose, type Surface } from './scenery';
 import { Signal, throwPose } from './signal';
-import { StreetBuilder, type Surface } from './street';
+import { StreetBuilder } from './street';
 
 const CAMERA_OFFSET = new THREE.Vector3(0, 27, 12);
 /** The soldier walks freely around the center of the screen. The camera only moves when they leave this area, which is
@@ -129,6 +132,8 @@ export class View {
   private lamps: THREE.Vector3[] = [];
   private night = false;
   private readonly street: StreetBuilder;
+  private readonly cemetery: CemeteryBuilder;
+  private scenery: SceneName = 'street';
   /** Under the soldier's feet, to find them in the middle of the horde. */
   private readonly lamp = createLamp();
   /** Seconds since the phase began. */
@@ -161,6 +166,7 @@ export class View {
   private readonly leftHand = new THREE.Vector3();
   private readonly acid: Acid;
   private readonly portals: Portals;
+  private readonly graves: Graves;
   private readonly bossMoves: BossMoves;
   private readonly flash = new THREE.PointLight(0xffc766, 0, 9);
   private readonly zoneFill: THREE.Mesh;
@@ -190,11 +196,13 @@ export class View {
 
   constructor(canvas: HTMLCanvasElement, private readonly config: Config, private readonly assets: Assets) {
     this.street = new StreetBuilder(assets);
+    this.cemetery = new CemeteryBuilder(assets);
     this.acid = new Acid(config.acid, this.particles);
     this.portals = new Portals(this.particles);
+    this.graves = new Graves(assets.gravel);
     this.bossMoves = new BossMoves(config, this.particles);
     this.signal = new Signal(config.bomb, this.puff, this.particles);
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.scene.background = new THREE.Color();
@@ -203,7 +211,7 @@ export class View {
     Object.assign(this.sun.shadow.camera, { left: -34, right: 34, top: 30, bottom: -30, near: 1, far: 90 });
     this.sun.shadow.bias = -0.001;
     this.sun.shadow.normalBias = 0.04;
-    this.scene.add(this.sky, this.sun, this.sun.target, this.torch, this.torch.target, this.flare, ...this.lampLights, assets.soldier.root, this.particles.mesh, this.flash, this.blaze, this.flames.mesh, this.acid.group, this.portals.group, this.bossMoves.group, this.signal.group, this.bomb, this.sketchMesh, this.arena);
+    this.scene.add(this.sky, this.sun, this.sun.target, this.torch, this.torch.target, this.flare, ...this.lampLights, assets.soldier.root, this.particles.mesh, this.flash, this.blaze, this.flames.mesh, this.acid.group, this.portals.group, this.graves.group, this.bossMoves.group, this.signal.group, this.bomb, this.sketchMesh, this.arena);
 
     const capacity = config.maxAlive + config.maxCorpses;
     for (const kind of KINDS) {
@@ -271,9 +279,12 @@ export class View {
   }
 
   /** Builds the arena of a new phase. */
-  load(state: State, blocks: Block[]): void {
+  load(sim: Sim, state: State): void {
     this.scene.remove(this.arena);
-    this.street.dispose(this.arena);
+    dispose(this.arena);
+    this.scenery = sim.scene;
+    const blocks = sim.blocks();
+    const graves = sim.graves();
     const { goal, player, phase, boss } = state;
 
     this.night = isNight(phase);
@@ -287,13 +298,15 @@ export class View {
     this.renderer.toneMappingExposure = light.exposure;
     // Hidden lights cost nothing, so the day doesn't pay for the night.
     for (const l of [this.torch, this.flare, ...this.lampLights]) l.visible = this.night;
-    this.street.setNight(this.night);
     glowDay.value = this.night ? 0 : 1;
 
-    const street = this.street.build(state, blocks);
-    this.arena = street.group;
-    this.lamps = street.lamps;
-    this.surfaces = street.surfaces;
+    const builder = this.scenery === 'cemetery' ? this.cemetery : this.street;
+    builder.setNight(this.night);
+    const { group, lamps, surfaces, mounds } = builder.build(state, blocks, graves);
+    this.arena = group;
+    this.lamps = lamps;
+    this.surfaces = surfaces;
+    this.graves.reset(graves, mounds ?? null);
     this.scene.add(this.arena);
     this.flare.position.set(goal.x, 1.6, goal.z);
     this.flare.color.setHex(boss ? BOSS_LIGHT : 0xff3b22);
@@ -353,7 +366,9 @@ export class View {
     this.drawSketch(sceneDt);
     this.drawBlasts(fireDt);
     this.acid.draw(sim.spits(), sim.puddles(), this.time, sceneDt);
-    this.portals.draw(sim.portals(), sceneDt);
+    const inCemetery = this.scenery === 'cemetery';
+    this.portals.draw(inCemetery ? [] : sim.portals(), sceneDt);
+    this.graves.draw(inCemetery ? sim.portals() : [], sceneDt);
     this.bossMoves.draw(state, this.blocks, sceneDt);
     this.particles.update(sceneDt);
     this.flash.intensity *= Math.exp(-fireDt * (this.flash.intensity > 60 ? 9 : 30));
@@ -600,7 +615,7 @@ export class View {
     scale.setScalar(1);
     for (const z of sim.zombies()) {
       position.set(lerp(z.prevX, z.x, alpha), this.config.zombies[z.kind].height / 2, lerp(z.prevZ, z.z, alpha));
-      this.portals.comeOut(position);
+      if (this.scenery === 'street') this.portals.comeOut(position);
       if (!this.inView(position)) continue;
       const steps = state.boss && isBoss(z.kind) ? this.bossMoves.pose(state.boss, z, position, rotation, this.time) : null;
       if (steps === null) rotation.setFromEuler(euler.set(0, z.yaw, 0));
@@ -623,7 +638,7 @@ export class View {
         skin.setRGB(1.5, 0.62, 0.3).multiplyScalar(0.75 + 0.25 * Math.sin(this.time * 30 + z.id));
         this.flames.body(position.x, position.y, position.z, position.y * 2, z.id, 1);
       }
-      this.hordes[z.kind].add(matrix.compose(position, rotation, scale), skin, steps !== null ? steps / STRIDE[z.kind] : (this.time * z.speed) / STRIDE[z.kind] + z.id * 0.37, 0);
+      this.hordes[z.kind].add(matrix.compose(position, rotation, scale), skin, steps !== null ? steps / STRIDE[z.kind] : (this.time * z.speed) / STRIDE[z.kind] + z.id * 0.37, 0, z.risen);
       scale.setScalar(1);
     }
     const { corpseSeconds, evaporateSeconds } = this.config;

@@ -32,8 +32,8 @@ test "phases get harder up to the limits" {
 }
 
 test "every free cell of every map connects to the X" {
-    for seed in 0..150u32 {
-        let map = zombie.generate_map(1 + seed % 12, seed * 7919)
+    for seed in 0..300u32 {
+        let map = zombie.generate_map(zombie.scene_from(seed % 2), 1 + seed % 12, seed * 7919)
         let field = zombie.FlowField.new(map)
         field.update(map, map.cell_of(map.goal))
         assert map.blocks.len() > (if zombie.is_boss_phase(1 + seed % 12) { 3u64 } else { 20u64 })
@@ -51,8 +51,8 @@ test "maps come in many sizes, shapes and layouts, and a seed always gives the s
     let deep: u64 = 0
     let layouts: Vec<zombie.Layout> = []
     for seed in 0..60u32 {
-        let map = zombie.generate_map(3, seed * 7919 + 1)
-        let again = zombie.generate_map(3, seed * 7919 + 1)
+        let map = zombie.generate_map(.Street, 3, seed * 7919 + 1)
+        let again = zombie.generate_map(.Street, 3, seed * 7919 + 1)
         assert map.cells == again.cells && map.start.distance(again.start) == 0.0 && map.goal.distance(again.goal) == 0.0
         if map.cols > map.rows { wide += 1 }
         if map.rows > map.cols + 20 { deep += 1 }
@@ -69,4 +69,35 @@ test "the score gives PR, up to a limit for each phase reached" {
     // Staying in the first phase forever pays as much as 10000 points do.
     assert zombie.settle(0, 0, 0, 10000).score_pr == 10 && zombie.settle(0, 0, 0, 9000000000).score_pr == 10
     assert zombie.settle(0, 2, 0, 9000000000).score_pr == 30
+}
+
+test "the cemetery has its own maps, in every layout" {
+    let layouts: Vec<zombie.Layout> = []
+    for seed in 0..60u32 {
+        let map = zombie.generate_map(.Cemetery, 3, seed * 7919 + 1)
+        let again = zombie.generate_map(.Cemetery, 3, seed * 7919 + 1)
+        assert map.cells == again.cells && map.graves.len() == again.graves.len()
+        // The same size as the street of the same seed, with other things on it.
+        let street = zombie.generate_map(.Street, 3, seed * 7919 + 1)
+        assert map.cols == street.cols && map.rows == street.rows && map.cells != street.cells && street.graves.len() == 0
+        if !layouts.contains(map.layout) { layouts.push(map.layout) }
+    }
+    assert layouts.len() == 5
+}
+
+test "graves are on free ground and spread over the map" {
+    for seed in 0..80u32 {
+        let map = zombie.generate_map(.Cemetery, 1 + seed % 15, seed * 7919)
+        assert map.graves.len() >= 12
+        let quarters: Vec<u64> = [0, 0, 0, 0]
+        for g in map.graves {
+            assert g.at.distance(map.goal) > 5.0 && g.at.distance(map.start) > 5.0
+            for part in -1..2i64 {
+                let p = zombie.Point { x: g.at.x + g.dx * part.to_f64(), z: g.at.z + g.dz * part.to_f64() }
+                assert map.cells[map.cell_of(p).to_u64()] == 0
+            }
+            quarters[(if g.at.x > 0.0 { 1u64 } else { 0u64 }) + (if g.at.z > 0.0 { 2u64 } else { 0u64 })] += 1
+        }
+        for some in quarters { assert some > 0 }
+    }
 }

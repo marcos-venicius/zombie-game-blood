@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { KINDS, type Config, type ZombieKind } from '../sim';
+import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { KINDS, isBoss, type Config, type ZombieKind } from '../sim';
+import { CLIMB_FRAMES, climber } from './climb';
 import { createPool } from './glow';
 
 /**
@@ -13,6 +14,9 @@ const urlOf = (name: string) => FILES[`../assets/${name}`];
 
 export const PROPS = ['sedan', 'van', 'bus', 'container', 'dumpster'] as const;
 export type PropKind = (typeof PROPS)[number];
+/** What the cemetery is made of. */
+export const STONES = ['mausoleum', 'tomb', 'headstone', 'cross', 'angel', 'deadtree', 'stonewall'] as const;
+export type StoneKind = (typeof STONES)[number];
 const ITEMS = ['medkit', 'fuel', 'minigun', 'rifle'] as const;
 
 /** A walk cycle, with every vertex of every frame stored in textures. Stands with its center at half its height. */
@@ -22,6 +26,8 @@ export interface Walker {
   positions: THREE.DataTexture;
   normals: THREE.DataTexture;
   frames: number;
+  /** Frames of the climb out of a grave, after the ones of the walk. Bosses have none. */
+  climb: number;
   /** Texture rows each frame takes. */
   rows: number;
   /** Seconds the original animation takes. */
@@ -38,6 +44,8 @@ export interface Thing {
 export interface Prop {
   geometry: THREE.BufferGeometry;
   map: THREE.Texture;
+  /** Its proportions before that. */
+  size: THREE.Vector3;
 }
 
 export interface Soldier {
@@ -61,10 +69,14 @@ export interface Assets {
   soldier: Soldier;
   walkers: Record<ZombieKind, Walker>;
   props: Record<PropKind, Prop>;
+  stones: Record<StoneKind, Prop>;
   items: Record<(typeof ITEMS)[number], Thing>;
   asphalt: THREE.Texture;
   sidewalk: THREE.Texture;
   facade: THREE.Texture;
+  /** The ground of the cemetery, and its paths. */
+  soil: THREE.Texture;
+  gravel: THREE.Texture;
 }
 
 const WALK_FRAMES: Record<ZombieKind, number> = { common: 48, runner: 20, tank: 40, boss: 48, bloater: 40, charger: 48, summoner: 48 };
@@ -102,7 +114,7 @@ function coarseIndex({ attributes: { position, skinIndex } }: THREE.BufferGeomet
 }
 
 /** Plays the animation once and writes down where every vertex goes. */
-function bakeWalker(gltf: Gltf, height: number, frames: number): Walker {
+function bakeWalker(gltf: Gltf, height: number, frames: number, climb: number): Walker {
   const mesh = meshOf(gltf.scene) as THREE.SkinnedMesh;
   const clip = gltf.animations[0];
   const mixer = new THREE.AnimationMixer(gltf.scene);
@@ -110,7 +122,7 @@ function bakeWalker(gltf: Gltf, height: number, frames: number): Walker {
   const source = mesh.geometry;
   const count = source.attributes.position.count;
   const rows = Math.ceil(count / TEXTURE_WIDTH);
-  const size = TEXTURE_WIDTH * rows * frames * 4;
+  const size = TEXTURE_WIDTH * rows * (frames + climb) * 4;
   const positions = new Float32Array(size);
   const normals = new Float32Array(size);
   const posed = new THREE.BufferGeometry();
@@ -121,8 +133,7 @@ function bakeWalker(gltf: Gltf, height: number, frames: number): Walker {
   const tip = new THREE.Vector3();
   const box = new THREE.Box3();
 
-  const frameAt = (frame: number) => {
-    mixer.setTime((clip.duration * frame) / frames);
+  const write = (frame: number) => {
     gltf.scene.updateMatrixWorld(true);
     mesh.skeleton.update();
     const start = TEXTURE_WIDTH * rows * frame * 4;
@@ -136,7 +147,10 @@ function bakeWalker(gltf: Gltf, height: number, frames: number): Walker {
       tip.sub(p).normalize().toArray(normals, start + i * 4);
     }
   };
-  for (let f = 0; f < frames; f++) frameAt(f);
+  for (let f = 0; f < frames; f++) {
+    mixer.setTime((clip.duration * f) / frames);
+    write(f);
+  }
 
   // Same size for the whole walk, and each frame centered over the spot where the rules put the zombie.
   box.makeEmpty();
@@ -155,9 +169,24 @@ function bakeWalker(gltf: Gltf, height: number, frames: number): Walker {
     }
   }
 
+  if (climb > 0) {
+    mixer.setTime(0);
+    const pose = climber(gltf.scene);
+    for (let f = 0; f < climb; f++) {
+      const { hips, up, ahead } = pose(f / (climb - 1));
+      write(frames + f);
+      const start = TEXTURE_WIDTH * rows * (frames + f) * 4;
+      for (let at = start; at < start + count * 4; at += 4) {
+        positions[at] = (positions[at] - hips.x) * scale;
+        positions[at + 1] = (positions[at + 1] - hips.y) * scale + up * height - height / 2;
+        positions[at + 2] = (positions[at + 2] - hips.z) * scale + ahead * height;
+      }
+    }
+  }
+
   const texture = (data: Float32Array) => {
     const half = Uint16Array.from(data, THREE.DataUtils.toHalfFloat);
-    const t = new THREE.DataTexture(half, TEXTURE_WIDTH, rows * frames, THREE.RGBAFormat, THREE.HalfFloatType);
+    const t = new THREE.DataTexture(half, TEXTURE_WIDTH, rows * (frames + climb), THREE.RGBAFormat, THREE.HalfFloatType);
     t.needsUpdate = true;
     return t;
   };
@@ -171,10 +200,11 @@ function bakeWalker(gltf: Gltf, height: number, frames: number): Walker {
   geometry.setAttribute('position', new THREE.BufferAttribute(first, 3));
   geometry.setAttribute('normal', source.attributes.normal);
   geometry.setAttribute('uv', source.attributes.uv);
-  return { geometry, map: mapOf(mesh), positions: texture(positions), normals: texture(normals), frames, rows, seconds: clip.duration };
+  return { geometry, map: mapOf(mesh), positions: texture(positions), normals: texture(normals), frames, climb, rows, seconds: clip.duration };
 }
 
-function makeProp(gltf: Gltf): Prop {
+/** `crease` is the sharpest angle, in radians, that still looks round. Without it everything does. */
+function makeProp(gltf: Gltf, crease?: number): Prop {
   gltf.scene.updateMatrixWorld(true);
   const mesh = meshOf(gltf.scene);
   const geometry = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
@@ -188,7 +218,7 @@ function makeProp(gltf: Gltf): Prop {
   geometry.translate(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
   geometry.scale(1 / size.x, 1 / size.y, 1 / size.z);
   geometry.computeVertexNormals();
-  return { geometry, map: mapOf(mesh) };
+  return { geometry: crease ? toCreasedNormals(geometry, crease) : geometry, map: mapOf(mesh), size };
 }
 
 /** How each file is laid: turned, then scaled, then moved. The guns point at +Z from the grip; the others lie with their front up. */
@@ -295,26 +325,32 @@ export async function loadAssets(config: Config): Promise<Assets> {
     t.anisotropy = 8;
     return t;
   };
-  const [soldier, zombies, props, things, asphalt, sidewalk, facade] = await Promise.all([
+  const [soldier, zombies, props, things, stones, asphalt, sidewalk, facade, soil, gravel] = await Promise.all([
     model('soldier'),
     Promise.all(KINDS.map(model)),
     Promise.all(PROPS.map(model)),
     Promise.all(ITEMS.map(model)),
+    Promise.all(STONES.map(model)),
     texture('asphalt'),
     texture('sidewalk'),
     texture('facade'),
+    texture('soil'),
+    texture('gravel'),
   ]);
   const items = Object.fromEntries(ITEMS.map((k, i) => [k, makeThing(things[i], k)])) as Assets['items'];
   return {
     soldier: makeSoldier(soldier, config.player.height, items.rifle),
     walkers: Object.fromEntries(
-      KINDS.map((k, i) => [k, bakeWalker(zombies[i], config.zombies[k].height, WALK_FRAMES[k])]),
+      KINDS.map((k, i) => [k, bakeWalker(zombies[i], config.zombies[k].height, WALK_FRAMES[k], isBoss(k) ? 0 : CLIMB_FRAMES)]),
     ) as Record<ZombieKind, Walker>,
     props: Object.fromEntries(PROPS.map((k, i) => [k, makeProp(props[i])])) as Record<PropKind, Prop>,
+    stones: Object.fromEntries(STONES.map((k, i) => [k, makeProp(stones[i], 0.5)])) as Record<StoneKind, Prop>,
     items,
     asphalt,
     sidewalk,
     facade,
+    soil,
+    gravel,
   };
 }
 

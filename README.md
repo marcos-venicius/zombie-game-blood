@@ -16,7 +16,8 @@ Para computador, com teclado e mouse.
 
 ## O jogo
 
-Você é o último soldado de uma avenida abandonada. Em cada fase há um **X** no mapa: chegue até ele e segure a posição
+Você é o último soldado de uma cidade abandonada. Antes de cada partida, escolhe onde lutar: na **avenida**, no **cemitério** ou no
+**aleatório**, que sorteia um dos dois. Em cada fase há um **X** no mapa: chegue até ele e segure a posição
 enquanto a horda vem de todos os lados. Conquistou a zona, a próxima fase começa, maior e mais difícil.
 A cada cinco fases não há X: há um **chefão**, e só se passa matando ele.
 
@@ -62,19 +63,21 @@ A cada cinco fases não há X: há um **chefão**, e só se passa matando ele.
   vida por mortes, mais galões, metralhadora maior, proteção contra ácido e sequência mais longa. Para compensar, os zumbis das
   fases altas têm mais vida. Pausar mostra as que você tem.
 - **Portais:** de tempos em tempos, dois rombos se abrem nas paredes dos prédios, de preferência do lado oposto ao da horda, e saem
-  zumbis deles mesmo com a fase cheia. Ficar sem matar ninguém faz os próximos abrirem bem mais rápido. Na luta do chefão eles não abrem sozinhos.
+  zumbis deles mesmo com a fase cheia. No cemitério, quem se abre são as covas: a terra treme, o chão cede, e os zumbis
+  escalam para fora. Enquanto sobem, não andam nem batem, e só dá para acertar quando a cabeça aparece. Ficar sem matar ninguém faz os próximos abrirem bem mais rápido. Na luta do chefão eles não abrem sozinhos.
 - **Chefão:** a última fase de cada nível (5, 10, 15...) não tem zona para segurar. Três se revezam, e cada um fala com uma
   voz que não é de gente:
   - **Cuspidor** (5, 20, 35...): cospe ácido. Um brilho verde no chão mostra onde vai cair, e a poça continua queimando por 6 segundos.
     Contêineres e carros entre vocês bloqueiam o cuspe. Com menos da metade da vida ele cospe mais vezes, três de cada vez.
   - **Investida** (10, 25, 40...): para, marca o caminho no chão e corre em linha reta, atropelando até os outros zumbis. No fim da mira
     ele não muda mais de direção: é a hora de sair. Se bater em algo sólido, fica tonto e recebe 50% mais dano. Com raiva, corre duas vezes.
-  - **Invocador** (15, 30, 45...): devagar, abre portais nos prédios e chama zumbis. Com raiva, chama mais e com menos descanso.
+  - **Invocador** (15, 30, 45...): devagar, abre portais nos prédios, ou covas no cemitério, e chama zumbis. Com raiva, chama mais e com menos descanso.
 
   A parede de fogo e a metralhadora machucam, mas não resolvem a luta sozinhas.
   Morrer nessa fase não encerra a partida: a luta recomeça com a vida cheia, e o que você ganhou na tentativa não conta.
 - **Mapas:** cada fase sorteia o tamanho, a proporção e a disposição: obstáculos espalhados, engarrafamento, pátio de
-  contêineres, barricadas de lado a lado ou uma praça aberta. O lugar de onde você sai e o do X também mudam.
+  contêineres, barricadas de lado a lado ou uma praça aberta. No cemitério, são fileiras de lápides, ruas de mausoléus, muros
+  quebrados, uma praça com uma estátua ou tudo misturado. O lugar de onde você sai e o do X também mudam.
 - **Ranking:** cada fase concluída dá 10 PR, cada 20 mortes dão 1 (só as primeiras 200 de cada fase contam) e cada 1.000 pontos
   dão 1, até 10 por fase alcançada. A partir da Prata, cada partida também custa PR, então dá para cair.
 - **Progresso salvo:** ranking, recorde e a partida em andamento ficam guardados no navegador.
@@ -113,16 +116,17 @@ Para mudar a versão do Blood, troque `BLOOD_VERSION` e `BLOOD_SHA256` nesse arq
 - `src/assets/`: modelos 3D (GLB) e texturas. Para trocar um modelo, substitua o arquivo mantendo o nome.
   O soldado e os zumbis precisam trazer uma animação de andar. O jogo ajusta o tamanho sozinho.
 - `src/render/models.ts`: carrega e prepara os modelos. `horde.ts` anima a horda na placa de vídeo, `flames.ts` desenha o fogo,
-  `acid.ts`, o ácido, `boss.ts`, os golpes da Investida e do Invocador, `portals.ts`, os portais nos prédios, `signal.ts`, o sinalizador da bomba, e `glow.ts`, as luzes no chão.
-- `src/render/street.ts`: a avenida, com chão, prédios, carros, contêineres, barreiras e mato.
+  `acid.ts`, o ácido, `boss.ts`, os golpes da Investida e do Invocador, `portals.ts`, os portais nos prédios, `graves.ts`, as covas que se abrem, `climb.ts`, a escalada dos zumbis para fora delas, `signal.ts`, o sinalizador da bomba, e `glow.ts`, as luzes no chão.
+- `src/render/street.ts`: a avenida, com chão, prédios, carros, contêineres, barreiras e mato. `cemetery.ts`: o cemitério, com lápides,
+  mausoléus, árvores, muros, caminhos e neblina. `scenery.ts` tem o que os dois usam.
 - `src/sound.ts`: os sons e a música, com o volume de cada um. Os arquivos ficam em `src/assets/sounds/`:
   Cada tiro soa conforme o que acerta: `flesh`, `metal` ou `concrete`, três de cada.
   `menu.mp3`, `match.mp3` e `boss.mp3` são as músicas. As falas do soldado ficam na subpasta `fala/`, e a lista `LINES` diz
   quando cada uma toca. As dos chefões ficam em `chefao/`. O jogador pode desligá-las em **Falas**, no menu e na pausa.
 - `src/ui.ts` e `src/style.css`: HUD, menus, a contagem de PR do fim da partida e a animação de subir de nível.
-  Os emblemas dos ranks, a arte do menu e a chapa de metal ficam em `src/assets/ui/`, e os cursores do mouse em
+  Os emblemas dos ranks, a arte do menu, as miniaturas dos cenários e a chapa de metal ficam em `src/assets/ui/`, e os cursores do mouse em
   `src/assets/cursors/`. Um cursor maior que 32 px some perto das bordas da janela no Chrome.
-- `src/storage.ts`: o progresso salvo no `localStorage`: PR, recorde, volumes e a partida em andamento, que continua do
+- `src/storage.ts`: o progresso salvo no `localStorage`: PR, recorde, volumes, o cenário escolhido e a partida em andamento, que continua do
   começo da fase, no mesmo mapa.
 - `src/render/view.ts`: câmera (a área em que o soldado anda sem ela se mexer, `FREE_*`, os tremores e a aproximação na morte), efeitos e a luz de dia e de noite (`LIGHTS`). `isNight`, em
   `src/phase.ts`, escolhe as fases noturnas.

@@ -2,71 +2,16 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Block, State } from '../sim';
 import { PROPS, type Assets, type PropKind } from './models';
+import { addTuft, Batch, flat, grassGeometry, grassMaterial, growAround, randomFrom, type Scenery, type Surface } from './scenery';
 
 /** Width of the sidewalks along the two sides of the avenue. */
 const SIDEWALK = 8;
 const LANE = 4;
-const SQUARE = 24;
 /** The picture shows a row of buildings this wide and this tall. */
 const FACADE = { width: 27, height: 13.5, depth: 12 };
 
 const matrix = new THREE.Matrix4();
-const position = new THREE.Vector3();
-const rotation = new THREE.Quaternion();
-const scale = new THREE.Vector3();
 const color = new THREE.Color();
-const UP = new THREE.Vector3(0, 1, 0);
-
-/** Where the street lamps shine, for the view to light the nearest ones at night. */
-/** What a bullet hits. */
-export type Surface = 'metal' | 'concrete';
-
-export interface Street {
-  group: THREE.Group;
-  lamps: THREE.Vector3[];
-  /** What each obstacle is made of. */
-  surfaces: Map<Block, Surface>;
-}
-
-/** A fixed sequence for each map, so the street looks the same whenever it is drawn. */
-function randomFrom(seed: number): () => number {
-  let s = seed % 233280;
-  return () => (s = (s * 9301 + 49297) % 233280) / 233280;
-}
-
-/** Collects copies of one model to draw them all at once. */
-class Batch {
-  private readonly items: { matrix: THREE.Matrix4; tint: THREE.Color }[] = [];
-
-  constructor(private readonly geometry: THREE.BufferGeometry, private readonly material: THREE.Material) {}
-
-  add(x: number, y: number, z: number, width: number, height: number, length: number, yaw: number, tint: number | THREE.Color = 0xffffff): void {
-    matrix.compose(position.set(x, y, z), rotation.setFromAxisAngle(UP, yaw), scale.set(width, height, length));
-    this.items.push({ matrix: matrix.clone(), tint: new THREE.Color(tint) });
-  }
-
-  addTo(group: THREE.Group, castShadow: boolean): void {
-    // One mesh per square of the map, so the squares off the screen are skipped.
-    const squares = new Map<string, typeof this.items>();
-    for (const item of this.items) {
-      const { elements: e } = item.matrix;
-      const key = `${Math.floor(e[12] / SQUARE)},${Math.floor(e[14] / SQUARE)}`;
-      const square = squares.get(key);
-      if (square) square.push(item);
-      else squares.set(key, [item]);
-    }
-    for (const items of squares.values()) {
-      const mesh = new THREE.InstancedMesh(this.geometry, this.material, items.length);
-      items.forEach((item, i) => {
-        mesh.setMatrixAt(i, item.matrix);
-        mesh.setColorAt(i, item.tint);
-      });
-      mesh.castShadow = castShadow;
-      mesh.receiveShadow = true;
-      group.add(mesh);
-    }
-  }
-}
 
 /** Paint and dirt with worn patches: white where it stays, transparent where it is gone. */
 function wornTexture(): THREE.Texture {
@@ -95,29 +40,6 @@ function barrierGeometry(): THREE.BufferGeometry {
   return new THREE.ExtrudeGeometry(shape, { depth: 0.98, bevelEnabled: false }).translate(0, 0, -0.49);
 }
 
-/** A tuft of grass: thin bent blades, dark at the root. */
-function grassGeometry(): THREE.BufferGeometry {
-  const random = randomFrom(5);
-  const points: number[] = [];
-  const colors: number[] = [];
-  for (let i = 0; i < 16; i++) {
-    const angle = random() * Math.PI * 2;
-    const [dx, dz] = [Math.cos(angle), Math.sin(angle)];
-    const root = random() * 0.16;
-    const reach = root + 0.12 + random() * 0.34;
-    const height = 0.25 + random() * 0.5;
-    const w = 0.03;
-    points.push(dx * root - dz * w, 0, dz * root + dx * w, dx * root + dz * w, 0, dz * root - dx * w, dx * reach, height, dz * reach);
-    colors.push(0.2, 0.22, 0.1, 0.2, 0.22, 0.1, 0.5 + random() * 0.2, 0.55 + random() * 0.12, 0.27);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  // Lit as if it were flat ground, so no blade turns black.
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(points.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
-  return g;
-}
-
 /** A post with an arm reaching toward +Z. */
 function lampGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
@@ -125,15 +47,6 @@ function lampGeometry(): THREE.BufferGeometry {
     new THREE.CylinderGeometry(0.05, 0.05, 2.2, 6).rotateX(Math.PI / 2).translate(0, 6.15, 1.05),
     new THREE.BoxGeometry(0.28, 0.14, 0.7).translate(0, 6.1, 2.3),
   ]);
-}
-
-/** Flat picture lying on the ground, with its texture measured in meters so it never stretches. */
-function flat(x: number, z: number, width: number, depth: number, y: number, meters: number): THREE.BufferGeometry {
-  const g = new THREE.PlaneGeometry(width, depth).rotateX(-Math.PI / 2).translate(x, y, z);
-  const p = g.attributes.position;
-  const uv = g.attributes.uv;
-  for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / meters, p.getZ(i) / meters);
-  return g;
 }
 
 /** Turns the rules' plain obstacles into an abandoned avenue. The shapes keep the exact footprint of each obstacle. */
@@ -148,7 +61,7 @@ export class StreetBuilder {
   private readonly yellow: THREE.MeshLambertMaterial;
   private readonly metal = new THREE.MeshLambertMaterial({ color: 0x3a3f42 });
   private readonly bulb = new THREE.MeshBasicMaterial({ color: 0xffd08a });
-  private readonly grassMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  private readonly grassMaterial = grassMaterial();
   private readonly barrier = barrierGeometry();
   private readonly grass = grassGeometry();
   private readonly lamp = lampGeometry();
@@ -171,10 +84,6 @@ export class StreetBuilder {
     this.sidewalk = new THREE.MeshLambertMaterial({ map: assets.sidewalk, color: 0xaaa69d });
     this.concrete = new THREE.MeshLambertMaterial({ color: 0x8f8b82 });
     this.facade = new THREE.MeshLambertMaterial({ map: assets.facade });
-    // Blades have no thickness: light both sides alike, or half of them turn black.
-    this.grassMaterial.onBeforeCompile = (shader) => {
-      shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);');
-    };
     const worn = wornTexture();
     const paint = (hex: number) => new THREE.MeshLambertMaterial({ color: hex, map: worn, transparent: true, opacity: 0.72, depthWrite: false });
     this.white = paint(0xd9d6cb);
@@ -188,7 +97,7 @@ export class StreetBuilder {
     this.bulb.color.setHex(night ? 0xffd08a : 0x8a8578);
   }
 
-  build({ width, depth, goal, start }: State, blocks: Block[]): Street {
+  build({ width, depth, goal, start }: State, blocks: Block[]): Scenery {
     const group = new THREE.Group();
     const lamps: THREE.Vector3[] = [];
     const side = width / 2;
@@ -208,22 +117,11 @@ export class StreetBuilder {
     this.buildings(group, width, depth);
 
     const grass = new Batch(this.grass, this.grassMaterial);
-    const tuft = (x: number, z: number) => {
-      const s = 0.5 + random() * 0.9;
-      grass.add(x, 0, z, s, s * (0.6 + random() * 0.5), s, random() * 7, color.setHSL(0.17 + random() * 0.08, 0.16 + random() * 0.16, 0.36 + random() * 0.2));
-    };
-    for (const b of blocks) {
-      for (let i = 0; i < 5; i++) {
-        const along = random() - 0.5;
-        const side = random() < 0.5 ? -1 : 1;
-        if (random() < 0.5) tuft(b.x + along * b.width, b.z + (side * b.depth) / 2);
-        else tuft(b.x + (side * b.width) / 2, b.z + along * b.depth);
-      }
-    }
+    growAround(grass, blocks, 5, random);
     for (let i = 0; i < width + depth; i++) {
       // Most of it follows the curbs.
       const curb = (side - SIDEWALK + (random() - 0.5) * 0.7) * (random() < 0.5 ? -1 : 1);
-      tuft(random() < 0.6 ? curb : (random() - 0.5) * width, (random() - 0.5) * depth);
+      addTuft(grass, random() < 0.6 ? curb : (random() - 0.5) * width, (random() - 0.5) * depth, random);
     }
     grass.addTo(group, false);
 
@@ -240,14 +138,6 @@ export class StreetBuilder {
     posts.addTo(group, true);
     bulbs.addTo(group, false);
     return { group, lamps, surfaces };
-  }
-
-  /** Frees what build() made. The models and textures stay for the next map. */
-  dispose(group: THREE.Group): void {
-    group.traverse((o) => {
-      if (o instanceof THREE.InstancedMesh) o.dispose();
-      else if (o instanceof THREE.Mesh) o.geometry.dispose();
-    });
   }
 
   private ground(group: THREE.Group, width: number, depth: number): void {

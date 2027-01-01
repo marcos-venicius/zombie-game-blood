@@ -34,6 +34,16 @@
 | Investida (fase 10) | mira, corre em linha reta e fica tonto se bater num obstáculo | "Não adianta correr." | "Vou te esmagar!" | "Impossível..." |
 | Invocador (fase 15) | abre portais e chama zumbis | "Meus servos estão com fome." | "Levantem! Todos vocês!" | "Outros... virão..." |
 
+## Cenários novos, um de cada vez
+
+O jogador escolhe o cenário antes da partida, ou deixa no **aleatório**, em que cada partida pode cair em um diferente. A aparência
+combina com a de hoje (realista, de dia e de noite), e cada cenário também varia de tamanho e de disposição.
+
+- [x] **Cemitério:** terra, lápides, mausoléus, árvores secas, grades e neblina. Os zumbis saem das covas, no lugar dos portais.
+- [ ] **Floresta:** mata, troncos, cabanas, lama e chuva. As árvores escondem os zumbis, e a lama deixa o jogador lento.
+  Antes de construir, aprovar uma imagem de como fica.
+- [x] Escolha do cenário no menu, com a opção aleatória.
+
 ## Versão para celular
 
 Jogar no celular com toque. **O desktop deve continuar exatamente como está hoje.** As regras em Blood não mudam: o

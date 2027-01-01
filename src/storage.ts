@@ -1,9 +1,10 @@
-import type { Progress } from './sim';
+import { SCENES, type Progress, type SceneName } from './sim';
 
 const KEY = 'zombie-game-blood:v1';
 
 /** A match in progress. It goes on from the start of `phase`, on the same map. */
 export interface SavedMatch extends Progress {
+  scene: SceneName;
   phase: number;
   seed: number;
   phasesCleared: number;
@@ -11,7 +12,11 @@ export interface SavedMatch extends Progress {
   choosing: boolean;
 }
 
+/** What the player picks before a match. */
+export type Place = SceneName | 'random';
+
 export interface Save {
+  place: Place;
   pr: number;
   bestScore: number;
   bestPhase: number;
@@ -31,7 +36,11 @@ const amount = (v: unknown, max: number) => (typeof v === 'number' && Number.isF
 
 const level = (v: unknown, otherwise: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : otherwise);
 
+const scene = (v: unknown): SceneName | undefined => SCENES.find((name) => name === v);
+
 const readMatch = (raw: any): SavedMatch => ({
+  // Matches saved before there was a choice were on the street.
+  scene: scene(raw.scene) ?? 'street',
   phase: Math.max(1, count(raw.phase, 9999)),
   seed: count(raw.seed),
   phasesCleared: count(raw.phasesCleared),
@@ -64,6 +73,7 @@ function stored(): unknown {
 
 export function loadSave(raw: any = stored()): Save {
   return {
+    place: scene(raw?.place) ?? 'random',
     pr: count(raw?.pr, 3000),
     bestScore: count(raw?.bestScore, Number.MAX_SAFE_INTEGER),
     bestPhase: count(raw?.bestPhase),

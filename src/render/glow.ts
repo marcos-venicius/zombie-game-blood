@@ -214,6 +214,22 @@ void main() {
   gl_FragColor = vec4(color * max(hole, fade), hide) * strength;
 }`;
 
+/** Fog close to the ground. */
+const MIST = /* glsl */ `
+${NOISE}
+uniform float strength;
+uniform vec2 size;
+varying vec2 vAt;
+void main() {
+  vec2 p = vAt * size * 0.5;
+  vec2 wind = vec2(time * 0.32, time * 0.1);
+  vec2 bend = vec2(noise(p * 0.09 + wind * 0.2), noise(p * 0.09 - wind * 0.15 + 9.0)) * 5.0;
+  float body = noise(p * 0.1 + bend * 0.3 - wind * 0.12) * 0.55 + noise(p * 0.27 + bend * 0.5 - wind * 0.3) * 0.3 + noise(p * 0.8 + bend - wind * 0.5) * 0.15;
+  vec2 border = smoothstep(vec2(1.0), vec2(0.82), abs(vAt));
+  float thick = smoothstep(0.42, 0.85, body) * border.x * border.y * 0.34 * strength;
+  gl_FragColor = vec4(vec3(0.34, 0.41, 0.53) * thick, thick);
+}`;
+
 function material(fragmentShader: string, uniforms: Record<string, THREE.IUniform>): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     vertexShader: 'varying vec2 vAt; void main() { vAt = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
@@ -291,4 +307,9 @@ export function createPuddle(radius: number): Glow {
 /** A breach in a wall, standing on its base and facing +Z. */
 export function createBreach(): Glow {
   return new THREE.Mesh(new THREE.PlaneGeometry(BREACH.width, BREACH.height).translate(0, BREACH.height / 2, 0), material(PORTAL, { open: { value: 0 }, seed: { value: 0 }, day: glowDay }));
+}
+
+/** Patches of fog drifting over the ground. */
+export function createMist(width: number, depth: number): Glow {
+  return new THREE.Mesh(new THREE.PlaneGeometry(width, depth).rotateX(-Math.PI / 2), material(MIST, { size: { value: new THREE.Vector2(width, depth) } }));
 }

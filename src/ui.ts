@@ -1,6 +1,6 @@
 import type { BossKind, Card, CardName, Config, Item, Point, RankInfo, Settlement, State } from './sim';
 import type { Cue } from './sound';
-import type { Save } from './storage';
+import type { Place, Save } from './storage';
 
 const EMBLEMS = import.meta.glob<string>('./assets/ui/*.webp', { eager: true, query: '?url', import: 'default' });
 
@@ -368,6 +368,18 @@ export interface Settings {
 }
 export type SetSetting = <Which extends keyof Settings>(which: Which, value: Settings[Which]) => void;
 
+/** The places a match can happen in, as the menu shows them. */
+const PLACES: Record<Place, { name: string; where: string }> = {
+  random: { name: 'Aleatório', where: '' },
+  street: { name: 'Avenida', where: 'na avenida' },
+  cemetery: { name: 'Cemitério', where: 'no cemitério' },
+};
+
+const placePicker = (chosen: Place) =>
+  `<fieldset class="places"><legend>Onde jogar</legend>${Object.entries(PLACES)
+    .map(([place, { name }]) => `<label class="${place}"><input type="radio" name="place" value="${place}" ${place === chosen ? 'checked' : ''}><span>${name}</span></label>`)
+    .join('')}</fieldset>`;
+
 const settings = ({ volume, music, speech }: Settings) => {
   const slider = (id: string, name: string, value: number) =>
     `<label>${name}<input id="${id}" type="range" min="0" max="1" step="0.05" value="${value}"></label>`;
@@ -545,10 +557,10 @@ export const Screens = {
   },
 
   /** `worth` is what ending the saved match now would do to the rank. */
-  menu(save: Save, rank: RankInfo, worth: { delta: number; rank: RankInfo } | null, interrupted: number | null, actions: { play: () => void; resume: () => void; quit: () => void }, setSetting: SetSetting): void {
+  menu(save: Save, rank: RankInfo, worth: { delta: number; rank: RankInfo } | null, interrupted: number | null, actions: { play: () => void; resume: () => void; quit: () => void; choosePlace: (place: Place) => void }, setSetting: SetSetting): void {
     const { entryCost } = rank;
     const match = save.pending;
-    const { play, resume, quit } = actions;
+    const { play, resume, quit, choosePlace } = actions;
     show(
       'title',
       `<h1>Zombie <br>Game</h1>
@@ -557,9 +569,9 @@ export const Screens = {
       ${
         match
           ? `<nav><button class="primary" id="resume">Continuar fase ${match.phase}</button><button id="quit">Encerrar partida</button></nav>
-      <p>Partida salva: <b>${number.format(match.score)}</b> pontos e <b>${Math.ceil(match.hp)}</b> de vida.</p>
+      <p>Partida salva, ${PLACES[match.scene].where}: <b>${number.format(match.score)}</b> pontos e <b>${Math.ceil(match.hp)}</b> de vida.</p>
       ${worth ? `<p class="note">Falta contar no ranking: encerrar agora ${worth.delta < 0 ? 'custa' : 'dá'} <b>${number.format(Math.abs(worth.delta))} PR</b> e ${worth.rank.level === rank.level ? 'mantém você em' : 'leva você para'} <b>${labelOf(worth.rank)}</b>.</p>` : ''}`
-          : '<nav><button class="primary" id="play">Jogar</button></nav>'
+          : `<nav><button class="primary" id="play">Jogar</button></nav>${placePicker(save.place)}`
       }
       <p>${entryCost ? `Cada partida no ${nameOf(rank)} custa ${entryCost} PR.` : 'No Bronze, as partidas não custam PR.'}
       ${save.bestPhase ? `<br>Recorde: ${number.format(save.bestScore)} pontos, fase ${save.bestPhase}.` : ''}</p>
@@ -578,6 +590,13 @@ export const Screens = {
     );
     setRank(rank);
     onSettings(setSetting);
+    document.querySelectorAll<HTMLInputElement>('.places input').forEach((el) => {
+      el.parentElement!.addEventListener('pointerenter', () => cue('tick', 0.8, 0.4));
+      el.addEventListener('change', () => {
+        cue('click');
+        choosePlace(el.value as Place);
+      });
+    });
   },
 
   /** One of up to three cards, with the mouse, the arrows or the numbers. */

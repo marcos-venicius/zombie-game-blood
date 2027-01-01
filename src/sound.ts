@@ -1,7 +1,7 @@
 import { isBoss, type BossKind, type Config, type Point, type Sim, type SimEvent, type State, type Zombie, type ZombieKind } from './sim';
 import { isNight } from './phase';
 import { BOMB_DROP, LANDING } from './render/signal';
-import type { Surface } from './render/street';
+import type { Surface } from './render/scenery';
 
 /** To change a sound, replace its file in src/assets/sounds. */
 const FILES = import.meta.glob<string>(['./assets/sounds/*.mp3', './assets/sounds/fala/*.mp3', './assets/sounds/chefao/*.mp3'], { eager: true, query: '?url', import: 'default' });
@@ -35,6 +35,7 @@ const SOUNDS = {
   roar: { files: ['roar'], gain: 0.95, voices: 1, gap: 1 },
   spat: { files: ['spat'], gain: 0.8, voices: 2, gap: 0.2 },
   splash: { files: ['splash'], gain: 0.9, voices: 3, gap: 0.08 },
+  grave: { files: ['grave'], gain: 0.8, voices: 2, gap: 0.6 },
   portal: { files: ['portal'], gain: 0.8, voices: 2, gap: 0.6 },
   bossdeath: { files: ['bossdeath'], gain: 1, voices: 1, gap: 1 },
   zone: { files: ['zone'], gain: 0.12, voices: 1, gap: 1.5 },
@@ -267,7 +268,7 @@ export class Sound {
       else if (e.type === 'aimed' || e.type === 'charged' || e.type === 'crashed' || e.type === 'called') this.play(e.type, this.from(player, e, 40));
       else if (e.type === 'roar' || e.type === 'spat' || e.type === 'splash') this.play(e.type, this.from(player, e, e.type === 'roar' ? 60 : 24));
       // Heard from afar, to know which side they come from.
-      else if (e.type === 'portal') this.play('portal', this.from(player, e, 60));
+      else if (e.type === 'portal') this.play(sim.scene === 'cemetery' ? 'grave' : 'portal', this.from(player, e, 60));
       else if (e.type === 'mended') this.play('heal', undefined, 1.3);
       else if (e.type === 'burst') this.play('burst', this.from(player, e, 28), 0.9 + Math.random() * 0.2);
       // It falls in pieces, and the burst already sounds like it.
