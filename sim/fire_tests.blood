@@ -1,0 +1,135 @@
+namespace zombie.fire_tests
+
+/// A match where nothing gets in the way.
+fn quiet(phase: u32, seed: u32) -> zombie.Sim {
+    let s = zombie.Sim.new(phase, seed, zombie.Totals {})
+    s.level.target_alive = 0
+    s.zombies.clear()
+    s
+}
+
+fn still() -> zombie.Input { zombie.Input { aim: zombie.Point { x: 0.0, z: 0.0 } } }
+
+fn run(mut s: zombie.Sim, seconds: f64) {
+    for _ in 0..(seconds / zombie.STEP).round().to_u64() { s.step(still()) }
+}
+
+/// A line across the street, this far ahead of the player.
+fn across(s: zombie.Sim, ahead: f64, length: f64) -> zombie.Input {
+    let p = s.player.body.at()
+    let line = zombie.Line { from: zombie.Point { x: p.x - length / 2.0, z: p.z - ahead }, to: zombie.Point { x: p.x + length / 2.0, z: p.z - ahead } }
+    zombie.Input { light: .Some(line), ..still() }
+}
+
+/// Puts a zombie of this kind on the spot.
+fn place(mut s: zombie.Sim, kind: zombie.Kind, at: zombie.Point) {
+    assert s.spawn(kind)
+    let i = s.zombies.len() - 1
+    s.zombies[i].body.x = at.x
+    s.zombies[i].body.z = at.z
+}
+
+test "fuel appears less often than medkits, in the open, and goes away" {
+    for seed in 0..40u32 {
+        let s = quiet(1 + seed % 12, seed * 31 + 1)
+        run(mut s, zombie.FUEL_FIRST - 0.5)
+        assert s.fuel_drop is .None
+        run(mut s, 1.0)
+        let .Some(drop) = s.fuel_drop else { assert false; return }
+        let distance = drop.at.distance(s.player.body.at())
+        assert distance > zombie.FUEL_NEAREST - 1.0 && distance < zombie.FUEL_FARTHEST + 1.0
+        assert s.map.cells[s.map.cell_of(drop.at).to_u64()] == 0
+        run(mut s, zombie.FUEL_SECONDS)
+        assert s.fuel_drop is .None
+    }
+    assert zombie.FUEL_EVERY > zombie.MEDKIT_EVERY * 2.0
+}
+
+test "the player carries two cans, and a third one stays on the ground" {
+    let s = quiet(1, 3)
+    for n in 0..zombie.FUEL_CARRIED + 1 {
+        s.fuel_drop = .Some(zombie.Item { at: s.player.body.at(), time_left: 9.0 })
+        s.step(still())
+        assert s.totals.fuel == std.num.min(n + 1, zombie.FUEL_CARRIED)
+    }
+    assert s.fuel_drop is .Some(_)
+    assert zombie.FUEL_CARRIED == 2
+}
+
+test "a line spends one can and burns for some seconds" {
+    let s = quiet(1, 3)
+    let line = across(s, 6.0, 8.0)
+    s.step(line)
+    assert s.walls.len() == 0
+    s.totals.fuel = 2
+    s.step(line)
+    assert s.totals.fuel == 1 && s.walls.len() == 1
+    assert (s.walls[0].line.length() - 8.0).abs() < 0.001
+    run(mut s, zombie.WALL_SECONDS - 0.1)
+    assert s.walls.len() == 1
+    run(mut s, 0.2)
+    assert s.walls.len() == 0
+}
+
+test "a line too short costs nothing, and one too long is cut" {
+    let s = quiet(1, 3)
+    s.totals.fuel = 2
+    let short = across(s, 6.0, zombie.WALL_SHORTEST - 0.1)
+    s.step(short)
+    assert s.totals.fuel == 2 && s.walls.len() == 0
+    let long = across(s, 6.0, 30.0)
+    s.step(long)
+    assert s.totals.fuel == 1
+    assert (s.walls[0].line.length() - zombie.WALL_LONGEST).abs() < 0.001
+}
+
+test "no wall is lit while using a medkit" {
+    let s = quiet(1, 3)
+    s.totals.fuel = 1
+    s.totals.medkits = 1
+    s.totals.hp = 30.0
+    s.step(zombie.Input { heal: true, ..still() })
+    let line = across(s, 6.0, 8.0)
+    s.step(line)
+    assert s.totals.fuel == 1 && s.walls.len() == 0
+}
+
+test "every kind of zombie that touches the fire dies burned and gives its points, in any phase" {
+    for kind in [zombie.Kind.Common, zombie.Kind.Runner, zombie.Kind.Tank] {
+        let s = quiet(40, 3)
+        s.totals.fuel = 1
+        let line = across(s, 6.0, 8.0)
+        s.step(line)
+        let p = s.player.body.at()
+        place(mut s, kind, zombie.Point { x: p.x, z: p.z - 6.0 })
+        s.step(still())
+        assert s.zombies.len() == 1 && s.zombies[0].burning > 0.0
+        // Goes on burning away from the fire.
+        s.walls.clear()
+        run(mut s, kind.spec().burn - 0.1)
+        assert s.zombies.len() == 1
+        run(mut s, 0.2)
+        assert s.zombies.len() == 0 && s.corpses.len() == 1 && s.corpses[0].burned
+        assert s.totals.score == kind.spec().points && s.totals.kills == 1
+    }
+}
+
+test "the fire spares the player and who stays away from it" {
+    let s = quiet(1, 3)
+    s.totals.fuel = 1
+    let line = across(s, 0.0, 8.0)
+    s.step(line)
+    let p = s.player.body.at()
+    place(mut s, .Common, zombie.Point { x: p.x, z: p.z - 9.0 })
+    run(mut s, 0.5)
+    assert s.totals.hp == zombie.PLAYER_HP
+    assert s.zombies.len() == 1 && s.zombies[0].burning == 0.0
+}
+
+test "fuel goes along to the next phase" {
+    let s = quiet(1, 3)
+    s.totals.fuel = 2
+    s.totals.fuel_in = 11.0
+    let next = zombie.Sim.new(2, 5, s.totals)
+    assert next.totals.fuel == 2 && next.totals.fuel_in == 11.0
+}

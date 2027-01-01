@@ -6,7 +6,7 @@ import { Input } from './input';
 import { loadAssets } from './render/models';
 import { View } from './render/view';
 import { Sound } from './sound';
-import { loadRules, type Sim, type State } from './sim';
+import { loadRules, type Line, type Point, type Sim, type State } from './sim';
 import { loadSave, writeSave, type SavedMatch } from './storage';
 import { Hud, onCue, Screens, showCrash, type Volumes } from './ui';
 import wasmUrl from './zombie.wasm?url';
@@ -48,6 +48,8 @@ let state: State;
 /** Counts down after a phase is cleared or the player dies. */
 let breakLeft = 0;
 let accumulator = 0;
+/** Choosing where a wall of fire goes, after F. `from` is where the button went down, until it is released. */
+let drawing: { from: Point | null } | null = null;
 let unsaved = 0;
 /** Makes the map of the current phase. */
 let seed = 0;
@@ -93,11 +95,12 @@ function showPhase(): void {
   state = sim.state();
   view.load(state, sim.blocks());
   accumulator = 0;
+  drawing = null;
 }
 
 function keepPending(): void {
-  const { hp, bombCooldown, score, kills, rankedKills, phaseKills, phasesCleared, medkits, medkitIn, fury, minigunsTaken, minigun } = state;
-  const totals = { hp, bombCooldown, score, kills, rankedKills, phasesCleared, medkits, medkitIn, fury, minigunsTaken, minigun };
+  const { hp, bombCooldown, score, kills, rankedKills, phaseKills, phasesCleared, medkits, medkitIn, fury, minigunsTaken, minigun, fuel, fuelIn } = state;
+  const totals = { hp, bombCooldown, score, kills, rankedKills, phasesCleared, medkits, medkitIn, fury, minigunsTaken, minigun, fuel, fuelIn };
   // Between phases, the match goes on from the next one.
   save.pending =
     state.status === 'cleared'
@@ -149,6 +152,7 @@ function pause(): void {
   mode = 'paused';
   keepPending();
   input.reset();
+  drawing = null;
   sound.setPaused(true);
   Screens.pause(save, resume, endMatch, setVolume);
 }
@@ -176,6 +180,26 @@ function endMatch(): void {
   Screens.over({ state, before, result, record, rankOf: rules.rank }, play, showMenu);
 }
 
+/** F, press, drag, release. Returns the finished line, once. */
+function drawWall(): Line | null {
+  const { press } = input;
+  const toggled = input.lightPress;
+  input.press = null;
+  input.lightPress = false;
+  if (toggled) {
+    if (!drawing && state.fuel === 0) hud.noFuel();
+    drawing = drawing || state.fuel === 0 ? null : { from: null };
+  } else if (press && drawing) drawing.from = view.pick(press.x, press.y, 0);
+  // The hands are busy with the bandage.
+  if (state.status !== 'running' || state.healing > 0) drawing = null;
+  if (!drawing?.from || input.firing) return null;
+  const line = { from: drawing.from, to: view.pick(input.mouse.x, input.mouse.y, 0) };
+  const long = Math.hypot(line.to.x - line.from.x, line.to.z - line.from.z) >= config.wall.shortest;
+  // Too short is taken as a slip: the player draws again.
+  drawing = long ? null : { from: null };
+  return long ? line : null;
+}
+
 function step(): void {
   const move = input.move();
   const aim = view.pick(input.mouse.x, input.mouse.y, config.gunHeight);
@@ -183,8 +207,9 @@ function step(): void {
   input.bombClick = null;
   const heal = input.healPress;
   input.healPress = false;
+  const light = drawWall();
   const wasRunning = state.status === 'running';
-  sim.step({ moveX: move.x, moveZ: move.z, aimX: aim.x, aimZ: aim.z, firing: input.firing, bomb, heal, camera: view.focus });
+  sim.step({ moveX: move.x, moveZ: move.z, aimX: aim.x, aimZ: aim.z, firing: input.firing && !drawing, bomb, heal, light, camera: view.focus });
   state = sim.state();
 
   if (wasRunning && state.status === 'cleared') {
@@ -236,17 +261,22 @@ function advance(now: number): void {
   if (mode === 'playing' && unsaved >= SAVE_EVERY) keepPending();
   const events = sim.takeEvents();
   if (events.some((e) => e.type === 'hurt')) hud.hurt();
+  if (state.status !== 'running') drawing = null;
+  const cursor = drawing && view.pick(input.mouse.x, input.mouse.y, 0);
+  view.sketch = drawing && cursor && { from: drawing.from ?? cursor, to: cursor };
   // Dead, the scene stays on the last step.
   view.render(sim, state, events, state.status === 'dead' ? 1 : accumulator / config.step, moving ? dt : 0);
   if (moving) sound.update(sim, state, events, dt);
   if (!moving) return;
-  const aim = state.healing > 0 ? 'heal' : input.firing ? 'fire' : 'ready';
+  hud.drawing(!!drawing);
+  const aim = state.healing > 0 ? 'heal' : drawing ? 'light' : input.firing ? 'fire' : 'ready';
   if (canvas.dataset.aim !== aim) canvas.dataset.aim = aim;
   for (const e of events) if (e.type === 'pickup' || e.type === 'heal') hud.medkit(e.type, view.project(e.x, e.z));
+    else if (e.type === 'fuel') hud.fuelTaken(view.project(e.x, e.z));
     else if (e.type === 'landed') hud.banner('Metralhadora liberada', 1500, 'prize');
   const kill = events.filter((e) => e.type === 'kill').pop();
   if (kill && state.score > scoreBefore) hud.pop(view.project(kill.x, kill.z), state.score - scoreBefore);
-  hud.update(state, sim.medkits(), sim.minigun(), (x, z) => view.project(x, z));
+  hud.update(state, sim.medkits(), sim.minigun(), sim.fuel(), (x, z) => view.project(x, z));
 }
 
 if (import.meta.env.DEV) {

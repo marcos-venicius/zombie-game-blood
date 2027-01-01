@@ -4,7 +4,7 @@ import { loadRules, type SimInput } from '../src/sim';
 
 // The rules have their own tests, in Blood. These check the bridge: that each number arrives in the right place.
 const rules = await loadRules(readFileSync(new URL('../src/zombie.wasm', import.meta.url)));
-const still: SimInput = { moveX: 0, moveZ: 0, aimX: 0, aimZ: 0, firing: false, bomb: null, heal: false, camera: { x: 0, z: 0 } };
+const still: SimInput = { moveX: 0, moveZ: 0, aimX: 0, aimZ: 0, firing: false, bomb: null, heal: false, light: null, camera: { x: 0, z: 0 } };
 
 it('reads the configuration and the ranking', () => {
   expect(rules.config.step).toBeCloseTo(1 / 60);
@@ -37,7 +37,7 @@ it('plays: moves, shoots, bombs and reports it all', () => {
 });
 
 it('continues a saved match on the same map', () => {
-  const saved = { hp: 42.5, bombCooldown: 3, score: 5_000_000_000, kills: 640, rankedKills: 500, phaseKills: 199, medkits: 2, medkitIn: 1.5, fury: 12.5, minigunsTaken: 2, minigun: 0 };
+  const saved = { hp: 42.5, bombCooldown: 3, score: 5_000_000_000, kills: 640, rankedKills: 500, phaseKills: 199, medkits: 2, medkitIn: 1.5, fury: 12.5, minigunsTaken: 2, minigun: 0, fuel: 1, fuelIn: 30 };
   const first = rules.newMatch(4, 77);
   const map = first.blocks();
   first.free();
@@ -55,7 +55,7 @@ it('continues a saved match on the same map', () => {
 });
 
 it('takes the totals to the next phase', () => {
-  const saved = { hp: 42.5, bombCooldown: 3, score: 90, kills: 9, rankedKills: 9, phaseKills: 9, medkits: 2, medkitIn: 12.5, fury: 7, minigunsTaken: 1, minigun: 5 };
+  const saved = { hp: 42.5, bombCooldown: 3, score: 90, kills: 9, rankedKills: 9, phaseKills: 9, medkits: 2, medkitIn: 12.5, fury: 7, minigunsTaken: 1, minigun: 5, fuel: 2, fuelIn: 9 };
   const sim = rules.newMatch(4, 77, saved);
   sim.enterPhase(5, 1);
   expect(sim.state()).toMatchObject({ ...saved, phaseKills: 0 });
@@ -63,7 +63,7 @@ it('takes the totals to the next phase', () => {
 });
 
 it('drops a minigun, hands it over and shoots with it', () => {
-  const full = { hp: 100, bombCooldown: 0, score: 0, kills: 0, rankedKills: 0, phaseKills: 0, medkits: 0, medkitIn: 20, fury: 55, minigunsTaken: 2, minigun: 0 };
+  const full = { hp: 100, bombCooldown: 0, score: 0, kills: 0, rankedKills: 0, phaseKills: 0, medkits: 0, medkitIn: 20, fury: 55, minigunsTaken: 2, minigun: 0, fuel: 1, fuelIn: 30 };
   const waiting = rules.newMatch(1, 7, full);
   waiting.step(still);
   expect(waiting.state()).toMatchObject({ fury: 55, furyNeeded: 55 });
@@ -78,6 +78,39 @@ it('drops a minigun, hands it over and shoots with it', () => {
   expect(armed.takeEvents().some((e) => e.type === 'broke')).toBe(true);
   expect(armed.state().minigun).toBe(0);
   armed.free();
+});
+
+it('finds fuel, lights a wall of fire and burns who touches it', () => {
+  const ready = { hp: 100, bombCooldown: 0, score: 0, kills: 0, rankedKills: 0, phaseKills: 0, medkits: 0, medkitIn: 20, fury: 0, minigunsTaken: 0, minigun: 0, fuel: 1, fuelIn: 0 };
+  const sim = rules.newMatch(1, 7, ready);
+  const { x, z } = sim.state().player;
+  const line = { from: { x: x - 5, z: z - 3 }, to: { x: x + 5, z: z - 4 } };
+  sim.step({ ...still, light: line });
+  expect(sim.state().fuel).toBe(0);
+  expect(sim.fuel()!.timeLeft).toBeCloseTo(35);
+  const [wall] = sim.walls();
+  expect(wall.from.x).toBeCloseTo(line.from.x);
+  expect(wall.to.z).toBeCloseTo(line.to.z);
+  expect(wall.timeLeft).toBeCloseTo(rules.config.wall.seconds, 1);
+  const lit = sim.takeEvents().find((e) => e.type === 'lit')!;
+  expect(lit.to.x).toBeCloseTo(line.to.x);
+  sim.free();
+
+  // The horde walks into a wall lit at the player's feet.
+  const horde = rules.newMatch(1, 7, ready);
+  let burning = false;
+  let burned = false;
+  for (let i = 0; i < 60 * 40 && !burned; i++) {
+    const { player, status, fuel } = horde.state();
+    if (status !== 'running') break;
+    const near = horde.zombies().some((one) => Math.hypot(one.x - player.x, one.z - player.z) < 5);
+    horde.step({ ...still, light: near && fuel ? { from: { x: player.x - 5, z: player.z }, to: { x: player.x + 5, z: player.z } } : null });
+    burning ||= horde.zombies().some((one) => one.burning > 0);
+    burned ||= horde.takeEvents().some((e) => e.type === 'kill' && e.burned);
+  }
+  expect(burning && burned).toBe(true);
+  expect(horde.corpses().some((c) => c.burned)).toBe(true);
+  horde.free();
 });
 
 it('keeps 300 zombies well under the 16 ms of a frame', () => {

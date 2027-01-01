@@ -8,6 +8,24 @@ pub struct Point {
 
 pub fn Point.distance(a: Point, b: Point) -> f64 { length2(a.x - b.x, a.z - b.z) }
 
+/// A straight piece of the ground.
+@derive(Copy)
+pub struct Line {
+    from: Point
+    to: Point
+}
+
+pub fn Line.length(l: Line) -> f64 { l.from.distance(l.to) }
+
+/// From `p` to the closest point of the line.
+pub fn Line.distance(l: Line, p: Point) -> f64 {
+    let dx = l.to.x - l.from.x
+    let dz = l.to.z - l.from.z
+    let along = ((p.x - l.from.x) * dx + (p.z - l.from.z) * dz) / (dx * dx + dz * dz).max(0.000001)
+    let t = along.max(0.0).min(1.0)
+    p.distance(Point { x: l.from.x + dx * t, z: l.from.z + dz * t })
+}
+
 pub fn length2(x: f64, z: f64) -> f64 { (x * x + z * z).sqrt() }
 
 /// Mulberry32: small, fast, and the same sequence for the same seed everywhere.
@@ -48,6 +66,12 @@ pub struct GameMap {
 }
 
 pub fn GameMap.half(m: GameMap) -> f64 { m.size.to_f64() / 2.0 }
+
+/// The closest point to `p` within the walls of the map.
+pub fn GameMap.inside(m: GameMap, p: Point) -> Point {
+    let limit = m.half() - 0.5
+    Point { x: p.x.max(-limit).min(limit), z: p.z.max(-limit).min(limit) }
+}
 
 pub fn GameMap.is_blocked(m: GameMap, row: i64, col: i64) -> bool {
     row < 0 || col < 0 || row >= m.size || col >= m.size || m.cells[(row * m.size + col).to_u64()] != 0

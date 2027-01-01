@@ -39,9 +39,13 @@ enquanto a horda vem de todos os lados. Conquistou a zona, a próxima fase come�
 | <kbd>Botão esquerdo</kbd> | atirar (segure para rajada, a munição do rifle é infinita) |
 | <kbd>Botão direito</kbd> | soltar bomba |
 | <kbd>E</kbd> | usar kit médico |
+| <kbd>F</kbd> | parede de fogo (segure o botão esquerdo, arraste e solte) |
 | <kbd>Esc</kbd> | pausar |
 
 - **Kits médicos** aparecem flutuando pelo mapa, e dá para guardar até três. Enquanto usa um, você anda, mas não atira.
+- **Galões de gasolina** também aparecem no mapa, mas são mais raros, e dá para guardar dois. Cada um acende uma **parede de fogo**
+  de até 14 metros: aperte <kbd>F</kbd>, arraste com o botão esquerdo e solte. Ela queima por 7 segundos, mata qualquer zumbi
+  que encostar e não machuca você. Enquanto traça a linha, você anda, mas não atira.
 - **Fúria:** cada zumbi morto enche a barra, e cada golpe levado tira metade dela. Com a barra cheia, uma **metralhadora**
   cai perto de você e espera 20 segundos. Ela atira mais rápido e mais forte, mas pesa, e quebra depois de 300 tiros.
   A cada uma que você pega na partida, a próxima pede mais 15 mortes.
@@ -77,11 +81,11 @@ Para mudar a versão do Blood, troque `BLOOD_VERSION` e `BLOOD_SHA256` nesse arq
 - `sim/config.blood`: todos os números de balanceamento.
 - `sim/rank.blood`: ranks, custos e ganhos de PR.
 - `sim/sim.blood`: regras da partida. `crowd.blood` é a colisão da horda, `corpse.blood` a queda dos corpos,
-  `medkit_tests.blood`, `minigun_tests.blood` e os outros `*_tests.blood` são os testes, `map.blood` a geração dos mapas e `flow.blood` o caminho até o jogador.
+  `medkit_tests.blood`, `minigun_tests.blood`, `fire_tests.blood` e os outros `*_tests.blood` são os testes, `map.blood` a geração dos mapas e `flow.blood` o caminho até o jogador.
 - `sim/exports.blood` e `src/sim.ts`: a ponte. As colunas de um lado precisam bater com as do outro.
 - `src/assets/`: modelos 3D (GLB) e texturas. Para trocar um modelo, substitua o arquivo mantendo o nome.
   O soldado e os zumbis precisam trazer uma animação de andar. O jogo ajusta o tamanho sozinho.
-- `src/render/models.ts`: carrega e prepara os modelos. `horde.ts` anima a horda na placa de vídeo.
+- `src/render/models.ts`: carrega e prepara os modelos. `horde.ts` anima a horda na placa de vídeo, e `flames.ts`, o fogo.
 - `src/render/street.ts`: a avenida, com chão, prédios, carros, contêineres, barreiras e mato.
 - `src/sound.ts`: os sons e a música, com o volume de cada um. Os arquivos ficam em `src/assets/sounds/`:
   `menu.mp3` e `match.mp3` são as músicas.

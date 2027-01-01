@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { KINDS, type Block, type Config, type Item, type Sim, type SimEvent, type State, type ZombieKind } from '../sim';
+import { KINDS, type Block, type Config, type Item, type Line, type Sim, type SimEvent, type State, type ZombieKind } from '../sim';
 import { isNight } from '../phase';
+import { Flames } from './flames';
 import { HordeMesh } from './horde';
-import { createBombModel, createMedkitModel, createMinigunItem, createMinigunModel, type Assets, type ItemModel } from './models';
+import { createBombModel, createFuelModel, createMedkitModel, createMinigunItem, createMinigunModel, type Assets, type ItemModel } from './models';
 import { Particles } from './particles';
 import { StreetBuilder } from './street';
 
@@ -33,7 +34,7 @@ const tint = (id: number, brightness: number) =>
   color.setRGB(0.84 + ((id * 7) % 11) * 0.03, 0.84 + ((id * 5) % 13) * 0.025, 0.82 + ((id * 3) % 7) * 0.04).multiplyScalar(brightness);
 
 /** What the blood, the bombs and the marks on the ground look like. */
-const PALETTE = { zone: 0xd8432b, blood: 0x5e1512, sparks: 0xffd9a0, bullet: 0xffe2a0, heavyBullet: 0xff9a3c, brass: 0xd8a441, bomb: 0x1c1d1c };
+const PALETTE = { zone: 0xd8432b, blood: 0x5e1512, sparks: 0xffd9a0, bullet: 0xffe2a0, heavyBullet: 0xff9a3c, brass: 0xd8a441, bomb: 0x1c1d1c, fire: 0xff7a1f };
 
 const LIGHTS = {
   day: { sky: 0xdfe7ee, ground: 0x8d8271, ambient: 1.75, sun: 0xfff0d6, sunPower: 2.9, outside: 0x55524c, exposure: 1.25 },
@@ -110,6 +111,14 @@ export class View {
   private readonly bombs: { model: THREE.Object3D; marker: THREE.Mesh }[] = [];
   private readonly medkits: ItemModel[] = [];
   private readonly minigunItem: ItemModel[] = [];
+  private readonly fuelItem: ItemModel[] = [];
+  private readonly flames = new Flames();
+  /** The burnt ground and the glow under each wall of fire. */
+  private readonly scorches: THREE.Group[] = [];
+  private readonly blaze = new THREE.PointLight(0xff7a2a, 0, 15);
+  /** Where the next wall of fire would go, while the player draws it. */
+  sketch: Line | null = null;
+  private readonly sketchMesh = new THREE.Group();
   /** The one in the soldier's hands. */
   private readonly minigun = createMinigunModel();
   /** Turns per second of its barrels. */
@@ -153,7 +162,7 @@ export class View {
     Object.assign(this.sun.shadow.camera, { left: -34, right: 34, top: 30, bottom: -30, near: 1, far: 90 });
     this.sun.shadow.bias = -0.001;
     this.sun.shadow.normalBias = 0.04;
-    this.scene.add(this.sky, this.sun, this.sun.target, this.torch, this.torch.target, this.flare, ...this.lampLights, assets.soldier.root, this.particles.mesh, this.flash, this.arena);
+    this.scene.add(this.sky, this.sun, this.sun.target, this.torch, this.torch.target, this.flare, ...this.lampLights, assets.soldier.root, this.particles.mesh, this.flash, this.blaze, this.flames.mesh, this.sketchMesh, this.arena);
 
     const capacity = config.maxAlive + config.maxCorpses;
     for (const kind of KINDS) {
@@ -189,6 +198,12 @@ export class View {
       new THREE.MeshBasicMaterial({ color: 0xf4f1ea, transparent: true, opacity: 0.55, depthWrite: false }),
     );
     this.scene.add(this.ring);
+
+    const mark = (geometry: THREE.BufferGeometry, opacity: number) =>
+      new THREE.Mesh(geometry.rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: PALETTE.fire, transparent: true, opacity, depthWrite: false, depthTest: false }));
+    // The line, then one ring for each end.
+    this.sketchMesh.add(mark(new THREE.PlaneGeometry(0.5, 1), 0.6), mark(new THREE.RingGeometry(0.4, 0.62, 32), 0.95), mark(new THREE.RingGeometry(0.4, 0.62, 32), 0.95));
+    this.sketchMesh.visible = false;
 
     assets.soldier.root.add(this.minigun.root);
     this.hipsPose.copy(assets.soldier.hips.quaternion);
@@ -288,6 +303,11 @@ export class View {
     this.drawItems(this.medkits, sim.medkits(), createMedkitModel);
     const minigun = sim.minigun();
     this.drawItems(this.minigunItem, minigun ? [minigun] : [], createMinigunItem);
+    const fuel = sim.fuel();
+    this.drawItems(this.fuelItem, fuel ? [fuel] : [], createFuelModel);
+    this.flames.begin(this.time);
+    this.drawWalls(sim);
+    this.drawSketch();
     this.drawBlasts(fireDt);
     this.particles.update(sceneDt);
     this.flash.intensity *= Math.exp(-fireDt * (this.flash.intensity > 60 ? 9 : 30));
@@ -303,6 +323,7 @@ export class View {
     this.camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(matrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
     this.drawHorde(sim, alpha, sceneDt);
+    this.flames.end();
     this.sun.position.set(this.focus.x - 14, 34, this.focus.z - 12);
     this.sun.target.position.copy(this.focus);
 
@@ -440,7 +461,7 @@ export class View {
           this.particles.burst(e.flesh ? 3 : 4, e.x, this.config.gunHeight, e.z, e.flesh ? PALETTE.blood : PALETTE.sparks, { speed: 4, up: 3, size: e.flesh ? 0.11 : 0.07, life: 0.35, gravity: 14 });
           break;
         case 'kill':
-          this.particles.burst(e.kind === 'tank' ? 18 : 6, e.x, 1, e.z, PALETTE.blood, { speed: 5, up: 4, size: 0.13, life: 0.5, gravity: 16 });
+          this.particles.burst(e.kind === 'tank' ? 18 : 6, e.x, 1, e.z, e.burned ? PALETTE.fire : PALETTE.blood, { speed: 5, up: 4, size: 0.13, life: 0.5, gravity: 16 });
           break;
         case 'explosion':
           this.explode(e.x, e.z);
@@ -453,6 +474,14 @@ export class View {
           break;
         case 'pickup':
           this.particles.burst(14, e.x, 1.1, e.z, 0x8dffae, { speed: 3.5, up: 4, size: 0.1, life: 0.6, gravity: 7 });
+          break;
+        case 'fuel':
+          this.particles.burst(16, e.x, 1.1, e.z, PALETTE.fire, { speed: 3.5, up: 4, size: 0.1, life: 0.6, gravity: 7 });
+          break;
+        case 'lit':
+          this.shake = Math.max(this.shake, 0.3);
+          for (let i = 0; i < 24; i++)
+            this.particles.burst(1, lerp(e.x, e.to.x, i / 23), 0.4, lerp(e.z, e.to.z, i / 23), PALETTE.sparks, { speed: 3, up: 9, size: 0.1, life: 0.9, gravity: 11 });
           break;
         case 'armed':
           this.particles.burst(24, e.x, 1.1, e.z, 0xffb545, { speed: 4.5, up: 5, size: 0.12, life: 0.7, gravity: 8 });
@@ -481,16 +510,23 @@ export class View {
       position.set(lerp(z.prevX, z.x, alpha), this.config.zombies[z.kind].height / 2, lerp(z.prevZ, z.z, alpha));
       if (!this.inView(position)) continue;
       rotation.setFromEuler(euler.set(0, z.yaw, 0));
-      this.hordes[z.kind].add(matrix.compose(position, rotation, scale), tint(z.id, z.sinceHit < 0.07 ? 3 : 1), (this.time * z.speed) / STRIDE[z.kind] + z.id * 0.37, 0);
+      const skin = tint(z.id, z.sinceHit < 0.07 ? 3 : 1);
+      if (z.burning > 0) {
+        skin.setRGB(1.5, 0.62, 0.3).multiplyScalar(0.75 + 0.25 * Math.sin(this.time * 30 + z.id));
+        this.flames.body(position.x, position.y, position.z, position.y * 2, z.id, 1);
+      }
+      this.hordes[z.kind].add(matrix.compose(position, rotation, scale), skin, (this.time * z.speed) / STRIDE[z.kind] + z.id * 0.37, 0);
     }
     const { corpseSeconds, evaporateSeconds } = this.config;
     const evaporateAt = corpseSeconds - evaporateSeconds;
-    for (const c of sim.corpses()) {
+    for (const [i, c] of sim.corpses().entries()) {
       const fade = Math.max(0, (c.age - evaporateAt) / evaporateSeconds);
       position.set(c.x, c.y + fade * 0.5, c.z);
       if (!this.inView(position)) continue;
       rotation.set(...c.rotation);
-      this.hordes[c.kind].add(matrix.compose(position, rotation, scale), color.setScalar(0.72 + fade * 0.6), 0.1, fade);
+      this.hordes[c.kind].add(matrix.compose(position, rotation, scale), color.setScalar(c.burned ? 0.14 : 0.72 + fade * 0.6), 0.1, fade);
+      const fire = c.burned ? 1 - c.age / evaporateAt : 0;
+      if (fire > 0) this.flames.body(c.x, c.y, c.z, this.config.zombies[c.kind].height * 0.8, i, fire);
       if (fade > 0 && Math.random() < dt * 9)
         this.particles.burst(1, c.x, c.y, c.z, 0x77716a, { speed: 0.7, up: 2.4, size: 0.13, life: 0.9, gravity: -1 });
     }
@@ -528,6 +564,59 @@ export class View {
       // Leans to the camera, so its top is always seen.
       item.rotation.set(0.35, this.time * 1.5, 0);
     });
+  }
+
+  private drawWalls(sim: Sim): void {
+    const walls = sim.walls();
+    while (this.scorches.length < walls.length) {
+      const layer = (color: number, width: number, opacity: number, blending: THREE.Blending, y: number) => {
+        const material = new THREE.MeshBasicMaterial({ color, map: this.puff, transparent: true, opacity, depthWrite: false, blending });
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, 1).rotateX(-Math.PI / 2), material);
+        mesh.position.y = y;
+        return mesh;
+      };
+      const scorch = new THREE.Group().add(layer(0x050403, 4, 0.9, THREE.NormalBlending, 0.05), layer(PALETTE.fire, 9, 0.5, THREE.AdditiveBlending, 0.06));
+      this.scene.add(scorch);
+      this.scorches.push(scorch);
+    }
+    this.scorches.forEach((scorch, i) => (scorch.visible = i < walls.length));
+    walls.forEach((wall, i) => {
+      this.flames.wall(wall, this.config.wall.seconds);
+      const length = this.alongLine(this.scorches[i], wall);
+      // The texture fades towards its edges, so it has to go past the ends.
+      this.scorches[i].scale.z = length + 4;
+      const strength = Math.min(1, wall.timeLeft, (this.config.wall.seconds - wall.timeLeft) * 4);
+      const [burnt, glow] = this.scorches[i].children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[];
+      burnt.material.opacity = 0.9 * strength;
+      glow.material.opacity = (0.42 + Math.sin(this.time * 19) * 0.05 + Math.sin(this.time * 31) * 0.04) * strength;
+    });
+    const last = walls.at(-1);
+    this.blaze.intensity = last ? (this.night ? 150 : 60) * Math.min(1, last.timeLeft) * (1 + Math.sin(this.time * 23) * 0.1 + Math.sin(this.time * 37) * 0.08) : 0;
+    if (last) this.blaze.position.set((last.from.x + last.to.x) / 2, 2.2, (last.from.z + last.to.z) / 2);
+  }
+
+  /** Puts something in the middle of a line, with its Z along it. Returns the length. */
+  private alongLine(object: THREE.Object3D, { from, to }: Line): number {
+    object.position.set((from.x + to.x) / 2, 0, (from.z + to.z) / 2);
+    object.rotation.y = Math.atan2(to.x - from.x, to.z - from.z);
+    return Math.hypot(to.x - from.x, to.z - from.z);
+  }
+
+  private drawSketch(): void {
+    this.sketchMesh.visible = !!this.sketch;
+    if (!this.sketch) return;
+    const { from, to } = this.sketch;
+    const { shortest, longest } = this.config.wall;
+    const length = Math.hypot(to.x - from.x, to.z - from.z);
+    const cut = Math.min(1, longest / (length || 1));
+    const shown = this.alongLine(this.sketchMesh, { from, to: { x: lerp(from.x, to.x, cut), z: lerp(from.z, to.z, cut) } });
+    const [line, start, end] = this.sketchMesh.children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[];
+    line.scale.z = Math.max(0.001, shown);
+    // Faint until it is long enough to be lit.
+    line.material.opacity = length < shortest ? 0.25 : 0.6;
+    start.position.z = -shown / 2;
+    end.position.z = shown / 2;
+    this.sketchMesh.position.y = 0.08;
   }
 
   private drawBombs(sim: Sim): void {

@@ -13,10 +13,12 @@ interface Exports {
   game_restore(
     game: bigint, hp: number, bombCooldown: number, score: number, kills: number, rankedKills: number, phaseKills: number,
     medkits: number, medkitIn: number, fury: number, minigunsTaken: number, minigun: number,
+    fuel: number, fuelIn: number,
   ): number;
   game_step(
     game: bigint, moveX: number, moveZ: number, aimX: number, aimZ: number,
-    firing: number, bomb: number, bombX: number, bombZ: number, heal: number, cameraX: number, cameraZ: number,
+    firing: number, bomb: number, bombX: number, bombZ: number, heal: number,
+    light: number, fromX: number, fromZ: number, toX: number, toZ: number, cameraX: number, cameraZ: number,
   ): number;
   game_free(game: bigint): number;
   game_state(game: bigint, out: number, length: number): number;
@@ -27,6 +29,8 @@ interface Exports {
   game_bombs(game: bigint, out: number, length: number): number;
   game_medkits(game: bigint, out: number, length: number): number;
   game_minigun(game: bigint, out: number, length: number): number;
+  game_fuel(game: bigint, out: number, length: number): number;
+  game_walls(game: bigint, out: number, length: number): number;
   game_events(game: bigint, out: number, length: number): number;
   game_config(out: number, length: number): number;
   rank_info(pr: number, out: number, length: number): number;
@@ -47,6 +51,8 @@ export interface SimInput {
   bomb: { x: number; z: number } | null;
   /** Uses a medkit. */
   heal: boolean;
+  /** Lights a wall of fire along this line. */
+  light: Line | null;
   /** Ground point at the center of the screen, so no zombie appears in sight. */
   camera: { x: number; z: number };
 }
@@ -68,11 +74,24 @@ export interface Progress {
   minigunsTaken: number;
   /** Shots left in the minigun in hand, or 0 when holding the rifle. */
   minigun: number;
+  /** Cans of fuel carried, each good for one wall of fire, and seconds until the next one appears on the map. */
+  fuel: number;
+  fuelIn: number;
 }
 
 export interface Point {
   x: number;
   z: number;
+}
+
+export interface Line {
+  from: Point;
+  to: Point;
+}
+
+/** A wall of fire. */
+export interface Wall extends Line {
+  timeLeft: number;
 }
 
 export interface Block extends Point {
@@ -89,6 +108,8 @@ export interface Zombie extends Point {
   id: number;
   speed: number;
   sinceHit: number;
+  /** Seconds left to live once on fire, or 0 when not burning. */
+  burning: number;
 }
 
 export interface Corpse extends Point {
@@ -96,6 +117,7 @@ export interface Corpse extends Point {
   y: number;
   rotation: [number, number, number, number];
   age: number;
+  burned: boolean;
 }
 
 export interface Bullet extends Point {
@@ -107,7 +129,7 @@ export interface Bomb extends Point {
   timeLeft: number;
 }
 
-/** A medkit or a minigun waiting on the map. */
+/** A medkit, a can of fuel or a minigun waiting on the map. */
 export interface Item extends Point {
   timeLeft: number;
 }
@@ -115,7 +137,7 @@ export interface Item extends Point {
 export type SimEvent =
   | { type: 'shot'; x: number; z: number; dx: number; dz: number; heavy: boolean }
   | { type: 'impact'; x: number; z: number; flesh: boolean }
-  | { type: 'kill'; x: number; z: number; kind: ZombieKind }
+  | { type: 'kill'; x: number; z: number; kind: ZombieKind; burned: boolean }
   | { type: 'explosion'; x: number; z: number }
   | { type: 'hurt' }
   | { type: 'pickup'; x: number; z: number }
@@ -124,7 +146,10 @@ export type SimEvent =
   /** The minigun landed on the map, was picked up, and fell apart. */
   | { type: 'landed'; x: number; z: number }
   | { type: 'armed'; x: number; z: number }
-  | { type: 'broke'; x: number; z: number };
+  | { type: 'broke'; x: number; z: number }
+  | { type: 'fuel'; x: number; z: number }
+  /** A wall of fire was lit. */
+  | { type: 'lit'; x: number; z: number; to: Point };
 
 export interface RankInfo {
   /** 0 to 29. */
@@ -144,7 +169,7 @@ export interface Settlement {
   delta: number;
 }
 
-/** Room for the longest list: 300 zombies of 9 columns, with slack for a stall full of events. */
+/** Room for the longest list: 300 zombies of 10 columns, with slack for a stall full of events. */
 const BUFFER_NUMBERS = 8192;
 
 export type Rules = Awaited<ReturnType<typeof loadRules>>;
@@ -175,6 +200,8 @@ export async function loadRules(wasm: BufferSource) {
     evaporateSeconds: c[12],
     medkit: { carried: c[19], heal: c[20], use: c[21] },
     minigunShots: c[22],
+    fuelCarried: c[23],
+    wall: { shortest: c[24], longest: c[25], seconds: c[26] },
     zombies: {
       common: { radius: c[13], height: c[14] },
       runner: { radius: c[15], height: c[16] },
@@ -198,7 +225,7 @@ export async function loadRules(wasm: BufferSource) {
   const newMatch = (phase: number, seed: number, from?: Progress) => {
     const game = e.game_new(phase, seed);
     if (!game) throw new Error('No memory for the match');
-    if (from) e.game_restore(game, from.hp, from.bombCooldown, from.score, from.kills, from.rankedKills, from.phaseKills, from.medkits, from.medkitIn, from.fury, from.minigunsTaken, from.minigun);
+    if (from) e.game_restore(game, from.hp, from.bombCooldown, from.score, from.kills, from.rankedKills, from.phaseKills, from.medkits, from.medkitIn, from.fury, from.minigunsTaken, from.minigun, from.fuel, from.fuelIn);
 
     type List = (game: bigint, out: number, length: number) => number;
     const list = <T>(read: List, width: number, row: (v: Float32Array, at: number) => T): T[] => {
@@ -236,11 +263,14 @@ export async function loadRules(wasm: BufferSource) {
           furyNeeded: s[26],
           minigunsTaken: s[27],
           minigun: s[28],
+          fuel: s[29],
+          fuelIn: s[30],
         };
       },
       step(i: SimInput): void {
         const { x, z } = i.bomb ?? { x: 0, z: 0 };
-        e.game_step(game, i.moveX, i.moveZ, i.aimX, i.aimZ, i.firing ? 1 : 0, i.bomb ? 1 : 0, x, z, i.heal ? 1 : 0, i.camera.x, i.camera.z);
+        const { from, to } = i.light ?? { from: { x: 0, z: 0 }, to: { x: 0, z: 0 } };
+        e.game_step(game, i.moveX, i.moveZ, i.aimX, i.aimZ, i.firing ? 1 : 0, i.bomb ? 1 : 0, x, z, i.heal ? 1 : 0, i.light ? 1 : 0, from.x, from.z, to.x, to.z, i.camera.x, i.camera.z);
       },
       enterPhase(phase: number, seed: number): void {
         e.game_enter_phase(game, phase, seed);
@@ -251,19 +281,22 @@ export async function loadRules(wasm: BufferSource) {
       blocks: () =>
         list<Block>(e.game_blocks, 5, (v, a) => ({ x: v[a], z: v[a + 1], width: v[a + 2], depth: v[a + 3], height: v[a + 4] })),
       zombies: () =>
-        list<Zombie>(e.game_zombies, 9, (v, a) => ({
+        list<Zombie>(e.game_zombies, 10, (v, a) => ({
           kind: KINDS[v[a]], x: v[a + 1], z: v[a + 2], prevX: v[a + 3], prevZ: v[a + 4],
-          yaw: v[a + 5], id: v[a + 6], speed: v[a + 7], sinceHit: v[a + 8],
+          yaw: v[a + 5], id: v[a + 6], speed: v[a + 7], sinceHit: v[a + 8], burning: v[a + 9],
         })),
       corpses: () =>
-        list<Corpse>(e.game_corpses, 9, (v, a) => ({
+        list<Corpse>(e.game_corpses, 10, (v, a) => ({
           kind: KINDS[v[a]], x: v[a + 1], y: v[a + 2], z: v[a + 3],
-          rotation: [v[a + 4], v[a + 5], v[a + 6], v[a + 7]], age: v[a + 8],
+          rotation: [v[a + 4], v[a + 5], v[a + 6], v[a + 7]], age: v[a + 8], burned: v[a + 9] === 1,
         })),
       bullets: () => list<Bullet>(e.game_bullets, 4, (v, a) => ({ x: v[a], z: v[a + 1], dx: v[a + 2], dz: v[a + 3] })),
       bombs: () => list<Bomb>(e.game_bombs, 3, (v, a) => ({ x: v[a], z: v[a + 1], timeLeft: v[a + 2] })),
       medkits: () => list<Item>(e.game_medkits, 3, (v, a) => ({ x: v[a], z: v[a + 1], timeLeft: v[a + 2] })),
       minigun: () => list<Item>(e.game_minigun, 3, (v, a) => ({ x: v[a], z: v[a + 1], timeLeft: v[a + 2] }))[0] as Item | undefined,
+      fuel: () => list<Item>(e.game_fuel, 3, (v, a) => ({ x: v[a], z: v[a + 1], timeLeft: v[a + 2] }))[0] as Item | undefined,
+      walls: () =>
+        list<Wall>(e.game_walls, 5, (v, a) => ({ from: { x: v[a], z: v[a + 1] }, to: { x: v[a + 2], z: v[a + 3] }, timeLeft: v[a + 4] })),
       /** What happened since the last call. */
       takeEvents: () =>
         list<SimEvent>(e.game_events, 5, (v, a) => {
@@ -272,7 +305,7 @@ export async function loadRules(wasm: BufferSource) {
             case 0:
             case 8: return { type: 'shot', ...at, dx: v[a + 3], dz: v[a + 4], heavy: v[a] === 8 };
             case 1: return { type: 'impact', ...at, flesh: v[a + 3] === 1 };
-            case 2: return { type: 'kill', ...at, kind: KINDS[v[a + 3]] };
+            case 2: return { type: 'kill', ...at, kind: KINDS[v[a + 3]], burned: v[a + 4] === 1 };
             case 3: return { type: 'explosion', ...at };
             case 5: return { type: 'pickup', ...at };
             case 6: return { type: 'heal', ...at };
@@ -280,6 +313,8 @@ export async function loadRules(wasm: BufferSource) {
             case 9: return { type: 'landed', ...at };
             case 10: return { type: 'armed', ...at };
             case 11: return { type: 'broke', ...at };
+            case 12: return { type: 'fuel', ...at };
+            case 13: return { type: 'lit', ...at, to: { x: v[a + 3], z: v[a + 4] } };
             default: return { type: 'hurt' };
           }
         }),

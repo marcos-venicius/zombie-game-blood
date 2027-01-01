@@ -42,6 +42,9 @@ const readMatch = (raw: any): SavedMatch => ({
   fury: amount(raw.fury, 1e6),
   minigunsTaken: count(raw.minigunsTaken),
   minigun: count(raw.minigun),
+  fuel: count(raw.fuel),
+  // Matches saved before the fuel existed wait for the first can like a new one.
+  fuelIn: amount(raw.fuelIn ?? 25, 60),
 });
 
 export function loadSave(): Save {

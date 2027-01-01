@@ -13,12 +13,17 @@ export class Input {
   bombClick: { x: number; y: number } | null = null;
   /** The key to use a medkit was pressed and not yet handled. */
   healPress = false;
+  /** The same for the key that lights a wall of fire. */
+  lightPress = false;
+  /** Screen point where the left button went down, not yet used. */
+  press: { x: number; y: number } | null = null;
   private readonly held = new Set<string>();
 
   constructor(canvas: HTMLCanvasElement, onEscape: () => void, onBlur: () => void) {
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Escape' && !e.repeat) onEscape();
       if (e.code === 'KeyE' && !e.repeat) this.healPress = true;
+      if (e.code === 'KeyF' && !e.repeat) this.lightPress = true;
       if (!MOVES[e.code]) return;
       this.held.add(e.code);
       if (e.code.startsWith('Arrow')) e.preventDefault();
@@ -28,7 +33,10 @@ export class Input {
     canvas.addEventListener('mousedown', (e) => {
       this.mouse.x = e.clientX;
       this.mouse.y = e.clientY;
-      if (e.button === 0) this.firing = true;
+      if (e.button === 0) {
+        this.firing = true;
+        this.press = { x: e.clientX, y: e.clientY };
+      }
       if (e.button === 2) this.bombClick = { x: e.clientX, y: e.clientY };
     });
     window.addEventListener('mouseup', (e) => {
@@ -45,7 +53,8 @@ export class Input {
     this.held.clear();
     this.firing = false;
     this.bombClick = null;
-    this.healPress = false;
+    this.healPress = this.lightPress = false;
+    this.press = null;
   }
 
   move(): { x: number; z: number } {

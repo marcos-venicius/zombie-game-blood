@@ -45,6 +45,7 @@ export class Hud {
   private hp = 0;
   private ready = true;
   private medkits = -1;
+  private fuel = -1;
   private fury = 0;
   private compactTimer = 0;
 
@@ -63,7 +64,7 @@ export class Hud {
     this.compactTimer = window.setTimeout(() => $('hud').classList.add('compact'), FULL_HUD_MS);
   }
 
-  update(sim: State, medkits: Point[], minigun: Item | undefined, project: Project): void {
+  update(sim: State, medkits: Point[], minigun: Item | undefined, fuel: Item | undefined, project: Project): void {
     const { goal, player } = sim;
     // The number runs after the real score instead of jumping to it.
     const gap = sim.score - this.score;
@@ -99,6 +100,11 @@ export class Hud {
       [...$('medkits').children].forEach((el, i) => el.classList.toggle('full', i < sim.medkits));
       $('medkit-slot').classList.toggle('empty', sim.medkits === 0);
     }
+    if (sim.fuel !== this.fuel) {
+      this.fuel = sim.fuel;
+      [...$('fuel').children].forEach((el, i) => el.classList.toggle('full', i < sim.fuel));
+      $('fuel-slot').classList.toggle('empty', sim.fuel === 0);
+    }
     // Calls for the key when a medkit would not be wasted.
     $('medkit-slot').classList.toggle('useful', !healing && sim.medkits > 0 && sim.hp <= this.config.player.maxHp - this.config.medkit.heal);
 
@@ -119,6 +125,7 @@ export class Hud {
     this.point('pointer', goal, project, player, radius, sim.status === 'running');
     const nearest = medkits.reduce<Point | null>((a, b) => (a && distance(a, player) <= distance(b, player) ? a : b), null);
     this.point('gun-pointer', minigun ?? goal, project, player, 0, sim.status === 'running' && !!minigun);
+    this.point('fuel-pointer', fuel ?? goal, project, player, 0, sim.status === 'running' && !!fuel && sim.fuel < this.config.fuelCarried);
     this.point('kit-pointer', nearest ?? goal, project, player, 0, sim.status === 'running' && !!nearest && sim.medkits < this.config.medkit.carried);
   }
 
@@ -171,6 +178,22 @@ export class Hud {
     replay($('medkit-slot'), event === 'pickup' ? 'gained' : 'used');
     this.float(at, event === 'pickup' ? '+1 kit' : `+${this.config.medkit.heal} de vida`, 'health');
     if (event === 'heal') $('healed').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 700, easing: 'ease-out' });
+  }
+
+  fuelTaken(at: { x: number; y: number }): void {
+    replay($('fuel-slot'), 'gained');
+    this.float(at, '+1 parede de fogo', 'fire');
+  }
+
+  /** The key was pressed with nothing to burn. */
+  noFuel(): void {
+    replay($('fuel-slot'), 'denied');
+  }
+
+  /** While the player chooses where the fire goes. */
+  drawing(on: boolean): void {
+    $('hint').hidden = !on;
+    $('fuel-slot').classList.toggle('active', on);
   }
 
   private float(at: { x: number; y: number }, text: string, kind: string): boolean {
@@ -470,6 +493,7 @@ export const Screens = {
         <dt><kbd>Botão esquerdo</kbd></dt><dd>atirar</dd>
         <dt><kbd>Botão direito</kbd></dt><dd>soltar bomba</dd>
         <dt><kbd>E</kbd></dt><dd>usar kit médico</dd>
+        <dt><kbd>F</kbd></dt><dd>parede de fogo: arraste com o botão esquerdo</dd>
         <dt><kbd>Esc</kbd></dt><dd>pausar</dd>
       </dl>
       ${sliders(save)}`,

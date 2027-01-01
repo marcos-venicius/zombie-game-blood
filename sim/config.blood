@@ -60,7 +60,21 @@ pub const MEDKIT_SECONDS: f64 = 40.0
 /// Distance from the player where they appear, and where they are picked up.
 pub const MEDKIT_NEAREST: f64 = 7.0
 pub const MEDKIT_FARTHEST: f64 = 12.0
-/// For the minigun too.
+/// Fuel, which lights one wall of fire per can. Rarer than medkits: one on the map at a time.
+pub const FUEL_CARRIED: u32 = 2
+pub const FUEL_FIRST: f64 = 25.0
+pub const FUEL_EVERY: f64 = 50.0
+pub const FUEL_SECONDS: f64 = 35.0
+pub const FUEL_NEAREST: f64 = 9.0
+pub const FUEL_FARTHEST: f64 = 15.0
+/// Meters of a wall of fire. A shorter line is not lit, and a longer one is cut.
+pub const WALL_SHORTEST: f64 = 2.0
+pub const WALL_LONGEST: f64 = 14.0
+/// Distance from the line at which it sets fire to a zombie's body.
+pub const WALL_REACH: f64 = 0.7
+pub const WALL_SECONDS: f64 = 7.0
+
+/// For every item on the map.
 pub const PICKUP_REACH: f64 = 1.3
 
 pub const ZONE_RADIUS: f64 = 4.0
@@ -103,13 +117,15 @@ pub struct Spec {
     mass: f64
     /// Speed each bullet pushes it back by, m/s.
     knockback: f64
+    /// Seconds it lives after catching fire.
+    burn: f64
 }
 
 pub fn Kind.spec(k: Kind) -> Spec {
     match k {
-        .Common => Spec { points: 10, hp: 40.0, speed: 2.8, max_speed: 4.6, damage: 8.0, radius: 0.42, height: 1.7, mass: 1.0, knockback: 2.6 }
-        .Runner => Spec { points: 20, hp: 20.0, speed: 5.2, max_speed: 6.8, damage: 6.0, radius: 0.36, height: 1.6, mass: 0.7, knockback: 4.0 }
-        .Tank => Spec { points: 100, hp: 420.0, speed: 1.9, max_speed: 3.2, damage: 22.0, radius: 0.85, height: 2.6, mass: 14.0, knockback: 0.35 }
+        .Common => Spec { points: 10, hp: 40.0, speed: 2.8, max_speed: 4.6, damage: 8.0, radius: 0.42, height: 1.7, mass: 1.0, knockback: 2.6, burn: 0.7 }
+        .Runner => Spec { points: 20, hp: 20.0, speed: 5.2, max_speed: 6.8, damage: 6.0, radius: 0.36, height: 1.6, mass: 0.7, knockback: 4.0, burn: 0.45 }
+        .Tank => Spec { points: 100, hp: 420.0, speed: 1.9, max_speed: 3.2, damage: 22.0, radius: 0.85, height: 2.6, mass: 14.0, knockback: 0.35, burn: 2.5 }
     }
 }
 

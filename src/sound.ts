@@ -24,6 +24,8 @@ const SOUNDS = {
   pickup: { files: ['pickup'], gain: 0.6, voices: 2, gap: 0.1 },
   bandage: { files: ['bandage'], gain: 0.7, voices: 1, gap: 0.3 },
   heal: { files: ['heal'], gain: 0.6, voices: 1, gap: 0.3 },
+  fuel: { files: ['fuel'], gain: 0.7, voices: 1, gap: 0.3 },
+  lit: { files: ['lit'], gain: 0.9, voices: 2, gap: 0.2 },
   zone: { files: ['zone'], gain: 0.12, voices: 1, gap: 1.5 },
   tick: { files: ['tick'], gain: 0.3, voices: 8, gap: 0.03 },
   click: { files: ['click'], gain: 0.4, voices: 2, gap: 0.05 },
@@ -47,6 +49,7 @@ const LOW_HP = 30;
 /** Overall level. The limiter takes care of the peaks. */
 const BOOST = 2.2;
 const AMBIENCE_GAIN = 0.32;
+const BLAZE_GAIN = 0.6;
 /** Seconds over which one copy of the ambience or music turns into the next. */
 const CROSSFADE = 3;
 /** A filter this high lets everything through. */
@@ -122,6 +125,8 @@ export class Sound {
   private readonly muffle = this.context.createBiquadFilter();
   private ambience: Loop | null = null;
   private music: Loop | null = null;
+  /** Plays while a wall of fire burns. */
+  private blaze: Loop | null = null;
   private track: 'menu' | 'match' = 'menu';
   private untilBeat = 0;
   private bombReady = true;
@@ -188,6 +193,11 @@ export class Sound {
   update(sim: Sim, state: State, events: SimEvent[], dt: number): void {
     const { player } = state;
     this.ambience = this.changeLoop(this.ambience, isNight(state.phase) ? 'night' : 'day', this.world, AMBIENCE_GAIN);
+    if (state.status === 'running' && sim.walls().length > 0) this.blaze = this.changeLoop(this.blaze, 'blaze', this.world, BLAZE_GAIN);
+    else {
+      this.blaze?.fadeOut();
+      this.blaze = null;
+    }
     for (const e of events) {
       if (e.type === 'impact') this.play(e.flesh ? 'flesh' : 'ricochet', this.from(player, e));
       else if (e.type === 'kill') this.play('fall', this.from(player, e), e.kind === 'tank' ? 0.6 : 1);

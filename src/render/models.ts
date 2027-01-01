@@ -335,6 +335,28 @@ export function createMedkitModel(): ItemModel {
   return { root, item: kit };
 }
 
+/** A can of fuel, lying down so its label faces the camera. */
+export function createFuelModel(): ItemModel {
+  const part = (color: number, glow: number, ...parts: THREE.BufferGeometry[]) => {
+    const mesh = new THREE.Mesh(
+      mergeGeometries(parts.map((g) => g.toNonIndexed())),
+      new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: glow, roughness: 0.5 }),
+    );
+    mesh.castShadow = true;
+    return mesh;
+  };
+  const box = (w: number, h: number, d: number, x = 0, y = 0, z = 0) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  // The fold that every can of this kind has on its sides.
+  const cross = (y: number) => [0.72, -0.72].map((turn) => new THREE.BoxGeometry(0.09, 0.05, 1.1).rotateY(turn).translate(0, y, 0.06));
+  const can = new THREE.Group().add(
+    part(0xb5260f, 0.35, box(0.96, 0.42, 1.2, 0, 0, 0.06), box(0.7, 0.36, 0.16, -0.08, 0, -0.6)),
+    part(0xff9a3c, 0.6, ...cross(0.21), ...cross(-0.21)),
+    part(0x2c2e2f, 0.05, ...[-0.3, -0.1, 0.1].map((x) => box(0.07, 0.1, 0.24, x, 0, -0.76)), box(0.5, 0.1, 0.07, -0.1, 0, -0.88)),
+    part(0xd8a441, 0.3, new THREE.CylinderGeometry(0.11, 0.11, 0.24, 12).rotateX(Math.PI / 2).translate(0.34, 0, -0.64)),
+  );
+  return { root: new THREE.Group().add(can, itemLight(0xff7a1f)), item: can };
+}
+
 export function createBombModel(): THREE.Object3D {
   const shell = new THREE.Mesh(new THREE.CapsuleGeometry(0.26, 0.6, 4, 12), new THREE.MeshLambertMaterial({ color: 0x4a5138 }));
   const fins = new THREE.Mesh(

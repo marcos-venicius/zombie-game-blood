@@ -10,6 +10,8 @@ pub struct Input {
     bomb: Option<Point> = .None
     /// Starts using a medkit, if there is one and it would help.
     heal: bool = false
+    /// Lights a wall of fire here, if there is fuel.
+    light: Option<Line> = .None
     /// Ground point at the center of the screen. Without one, the camera is over the player.
     camera: Option<Point> = .None
 }
@@ -34,6 +36,8 @@ pub struct Zombie {
     attack_in: f64 = 0.0
     /// Seconds since the last hit it took.
     since_hit: f64 = 9.0
+    /// Seconds left to live once on fire, or 0 when not burning.
+    burning: f64 = 0.0
     sees_player: bool = false
 }
 
@@ -52,7 +56,13 @@ pub struct Bomb {
     time_left: f64
 }
 
-/// A medkit or a minigun, floating in place until the player touches it or its time ends.
+@derive(Copy)
+pub struct Wall {
+    line: Line
+    time_left: f64
+}
+
+/// A medkit, a can of fuel or a minigun, floating in place until the player touches it or its time ends.
 @derive(Copy)
 pub struct Item {
     at: Point
@@ -72,7 +82,8 @@ pub enum Event {
     /// Place, direction, and whether it came from the minigun.
     Shot(Point, Point, bool)
     Impact(Point, bool)
-    Kill(Point, Kind)
+    /// Place, kind and whether it was on fire.
+    Kill(Point, Kind, bool)
     Explosion(Point)
     Hurt
     Pickup(Point)
@@ -83,6 +94,8 @@ pub enum Event {
     MinigunLanded(Point)
     MinigunTaken(Point)
     MinigunBroke(Point)
+    FuelTaken(Point)
+    WallLit(Line)
 }
 
 /// Match totals, carried from one phase to the next.
@@ -101,6 +114,9 @@ pub struct Totals {
     miniguns_taken: u32 = 0
     /// Shots left in the minigun in hand, or 0 when holding the rifle.
     minigun: u32 = 0
+    fuel: u32 = 0
+    /// Seconds until the next can of fuel appears.
+    fuel_in: f64 = FUEL_FIRST
 }
 
 /// Kills that fill the fury bar.
@@ -123,6 +139,8 @@ pub struct Sim {
     bombs: Vec<Bomb>
     medkits: Vec<Item>
     minigun_drop: Option<Item> = .None
+    fuel_drop: Option<Item> = .None
+    walls: Vec<Wall>
     events: Vec<Event>
     status: Status = .Running
     totals: Totals
@@ -156,6 +174,7 @@ pub fn Sim.new(phase: u32, seed: u32, totals: Totals) -> Sim {
         bullets: []
         bombs: []
         medkits: []
+        walls: []
         events: []
         totals
         camera: start
@@ -176,6 +195,7 @@ pub fn Sim.step(mut s: Sim, input: Input) {
         use_medkit(mut s, input)
         shoot(mut s, input)
         throw_bomb(mut s, input)
+        light_wall(mut s, input)
     }
     s.camera = input.camera ?? s.player.body.at()
     move_bullets(mut s)
@@ -183,11 +203,13 @@ pub fn Sim.step(mut s: Sim, input: Input) {
     update_field(mut s)
     steer_horde(mut s)
     walk(mut s)
+    burn(mut s)
     if s.status == .Running {
         attack_player(mut s)
         keep_spawning(mut s)
         update_medkits(mut s)
         update_minigun(mut s)
+        update_fuel(mut s)
         update_zone(mut s)
     }
     age_corpses(mut s)
@@ -271,9 +293,44 @@ fn throw_bomb(mut s: Sim, input: Input) {
     s.totals.bomb_cooldown = (s.totals.bomb_cooldown - STEP).max(0.0)
     let .Some(p) = input.bomb else { return }
     if s.totals.bomb_cooldown > 0.0 { return }
-    let limit = s.map.half() - 0.5
-    s.bombs.push(Bomb { at: Point { x: p.x.max(-limit).min(limit), z: p.z.max(-limit).min(limit) }, time_left: BOMB_FALL })
+    s.bombs.push(Bomb { at: s.map.inside(p), time_left: BOMB_FALL })
     s.totals.bomb_cooldown = BOMB_COOLDOWN
+}
+
+fn light_wall(mut s: Sim, input: Input) {
+    let .Some(wanted) = input.light else { return }
+    if s.totals.fuel == 0 || s.healing > 0.0 || s.status != .Running { return }
+    let length = wanted.length()
+    if length < WALL_SHORTEST { return }
+    let share = (WALL_LONGEST / length).min(1.0)
+    let end = Point { x: wanted.from.x + (wanted.to.x - wanted.from.x) * share, z: wanted.from.z + (wanted.to.z - wanted.from.z) * share }
+    let line = Line { from: s.map.inside(wanted.from), to: s.map.inside(end) }
+    s.totals.fuel -= 1
+    s.walls.push(Wall { line, time_left: WALL_SECONDS })
+    s.events.push(.WallLit(line))
+}
+
+/// Who touches a wall of fire burns until death, even after leaving it.
+fn burn(mut s: Sim) {
+    for i in 0..s.walls.len() { s.walls[i].time_left -= STEP }
+    s.walls.retain { w => w.time_left > 0.0 }
+    // Backwards, because a kill moves the last zombie into the free place.
+    let i = s.zombies.len()
+    while i > 0 {
+        i -= 1
+        let z = s.zombies[i]
+        if z.burning > 0.0 {
+            // Never down to 0 here, so its body knows it was burned.
+            s.zombies[i].burning = (z.burning - STEP).max(0.000001)
+            if z.burning <= STEP { damage(mut s, i, z.hp, 0.0, 0.0, 1.0) }
+            continue
+        }
+        for w in s.walls {
+            if w.line.distance(z.body.at()) > WALL_REACH + z.body.radius { continue }
+            s.zombies[i].burning = z.kind.spec().burn
+            break
+        }
+    }
 }
 
 fn move_bullets(mut s: Sim) {
@@ -369,8 +426,9 @@ fn kill(mut s: Sim, i: u64, lift: f64) {
         rotation: math.Quat.from_rotation_y(z.yaw.to_f32())
         velocity: math.Vec3.new(vx, lift.to_f32(), vz)
         spin: math.Vec3.new(vz * 1.2 + wobble_x.to_f32(), twist.to_f32(), -vx * 1.2 + wobble_z.to_f32())
+        burned: z.burning > 0.0
     })
-    s.events.push(.Kill(z.body.at(), z.kind))
+    s.events.push(.Kill(z.body.at(), z.kind, z.burning > 0.0))
 }
 
 fn update_field(mut s: Sim) {
@@ -546,6 +604,27 @@ fn update_minigun(mut s: Sim) {
     let .Some(at) = item_spot(mut s, MINIGUN_NEAREST, MINIGUN_FARTHEST) else { return }
     s.minigun_drop = .Some(Item { at, time_left: MINIGUN_WAITS })
     s.events.push(.MinigunLanded(at))
+}
+
+fn update_fuel(mut s: Sim) {
+    if s.fuel_drop is .Some(waiting) {
+        let drop = waiting
+        drop.time_left -= STEP
+        s.fuel_drop = .Some(drop)
+        if s.totals.fuel < FUEL_CARRIED && drop.at.distance(s.player.body.at()) <= PICKUP_REACH {
+            s.fuel_drop = .None
+            s.totals.fuel += 1
+            s.events.push(.FuelTaken(drop.at))
+        } else if drop.time_left <= 0.0 {
+            s.fuel_drop = .None
+        }
+        return
+    }
+    s.totals.fuel_in = (s.totals.fuel_in - STEP).max(0.0)
+    if s.totals.fuel_in > 0.0 { return }
+    let .Some(at) = item_spot(mut s, FUEL_NEAREST, FUEL_FARTHEST) else { return }
+    s.fuel_drop = .Some(Item { at, time_left: FUEL_SECONDS })
+    s.totals.fuel_in = FUEL_EVERY
 }
 
 fn update_zone(mut s: Sim) {
