@@ -75,7 +75,8 @@ A cada cinco fases não há X: há um **chefão**, e só se passa matando ele.
   Morrer nessa fase não encerra a partida: a luta recomeça com a vida cheia, e o que você ganhou na tentativa não conta.
 - **Mapas:** cada fase sorteia o tamanho, a proporção e a disposição: obstáculos espalhados, engarrafamento, pátio de
   contêineres, barricadas de lado a lado ou uma praça aberta. O lugar de onde você sai e o do X também mudam.
-- **Ranking:** fases concluídas e zumbis mortos dão PR. A partir da Prata, cada partida também custa PR, então dá para cair.
+- **Ranking:** cada fase concluída dá 10 PR, cada 20 mortes dão 1 (só as primeiras 200 de cada fase contam) e cada 1.000 pontos
+  dão 1, até 10 por fase alcançada. A partir da Prata, cada partida também custa PR, então dá para cair.
 - **Progresso salvo:** ranking, recorde e a partida em andamento ficam guardados no navegador.
 
 ## Por dentro

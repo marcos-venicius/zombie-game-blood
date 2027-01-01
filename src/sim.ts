@@ -39,7 +39,7 @@ interface Exports {
   game_events(game: bigint, out: number, length: number): number;
   game_config(out: number, length: number): number;
   rank_info(pr: number, out: number, length: number): number;
-  rank_settle(pr: number, phasesCleared: number, rankedKills: number, out: number, length: number): number;
+  rank_settle(pr: number, phasesCleared: number, rankedKills: number, score: number, out: number, length: number): number;
 }
 
 export const KINDS = ['common', 'runner', 'tank', 'boss', 'bloater', 'charger', 'summoner'] as const;
@@ -224,6 +224,7 @@ export interface RankInfo {
 export interface Settlement {
   phasePr: number;
   killPr: number;
+  scorePr: number;
   cost: number;
   newPr: number;
   delta: number;
@@ -279,10 +280,10 @@ export async function loadRules(wasm: BufferSource) {
     return { level, rank, tier, entryCost, progress };
   };
 
-  const settle = (pr: number, phasesCleared: number, rankedKills: number): Settlement => {
-    e.rank_settle(pr, phasesCleared, rankedKills, buffer, BUFFER_NUMBERS);
-    const [phasePr, killPr, cost, newPr] = doubles();
-    return { phasePr, killPr, cost, newPr, delta: newPr - pr };
+  const settle = (pr: number, { phasesCleared, rankedKills, score }: { phasesCleared: number; rankedKills: number; score: number }): Settlement => {
+    e.rank_settle(pr, phasesCleared, rankedKills, score, buffer, BUFFER_NUMBERS);
+    const [phasePr, killPr, cost, newPr, scorePr] = doubles();
+    return { phasePr, killPr, scorePr, cost, newPr, delta: newPr - pr };
   };
 
   /** The cards to choose from before a phase. Empty once all of them were taken. */

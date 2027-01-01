@@ -459,7 +459,7 @@ async function playResult({ before, result, rankOf }: MatchEnd): Promise<void> {
 
   const from = rankOf(before);
   const to = rankOf(result.newPr);
-  const gains = result.phasePr + result.killPr;
+  const gains = result.phasePr + result.killPr + result.scorePr;
   const total = $('total');
   const draw = (pr: number) => {
     const rank = rankOf(Math.floor(pr));
@@ -628,8 +628,8 @@ export const Screens = {
 
   over(end: MatchEnd, again: () => void, menu: () => void): void {
     const { state, result, record, rankOf, before } = end;
-    const line = (name: string, value: number, unit = '') =>
-      `<li><span>${name}</span><b data-value="${value}" data-unit="${unit}">0${unit}</b></li>`;
+    const line = (name: string, value: number, unit = '', note = '') =>
+      `<li><span>${name}${note && ` <small>${note}</small>`}</span><b data-value="${value}" data-unit="${unit}">0${unit}</b></li>`;
     show(
       'over',
       `<h1>Fim da linha</h1>
@@ -637,7 +637,8 @@ export const Screens = {
       ${record ? '<strong class="record">Novo recorde</strong>' : ''}</p>
       <ul class="totals">
         ${line('Fases concluídas', result.phasePr, ' PR')}
-        ${line('Zumbis mortos', result.killPr, ' PR')}
+        ${line('Zumbis mortos', result.killPr, ' PR', state.rankedKills < state.kills ? `${number.format(state.rankedKills)} de ${number.format(state.kills)} contam` : '')}
+        ${line('Pontos', result.scorePr, ' PR', result.scorePr < Math.floor(state.score / 1000) ? `limite para quem chega à fase ${state.phasesCleared + 1}` : '')}
         ${result.cost ? line(`Custo da partida no ${nameOf(rankOf(before))}`, -result.cost, ' PR') : ''}
         <li id="total"><span id="verdict">Total</span><b>${signed(result.delta)} PR</b></li>
       </ul>

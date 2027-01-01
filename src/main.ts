@@ -63,7 +63,7 @@ let beforeBoss: Progress | null = null;
 
 let interrupted: number | null = null;
 if (save.pending && save.pending.hp <= 0) {
-  const result = rules.settle(save.pr, save.pending.phasesCleared, save.pending.rankedKills);
+  const result = rules.settle(save.pr, save.pending);
   interrupted = result.delta;
   writeSave(save, { pr: result.newPr, pending: null });
 }
@@ -176,7 +176,7 @@ function showMenu(): void {
   mode = 'menu';
   hud.show(false);
   sound.playMusic('menu');
-  const ended = save.pending && rules.settle(save.pr, save.pending.phasesCleared, save.pending.rankedKills);
+  const ended = save.pending && rules.settle(save.pr, save.pending);
   const worth = ended && { delta: ended.delta, rank: rules.rank(ended.newPr) };
   Screens.menu(save, rules.rank(save.pr), worth, interrupted, { play, resume: start, quit: endMatch }, setSetting);
   interrupted = null;
@@ -221,7 +221,7 @@ function endMatch(): void {
   refreshSave(save);
   const before = save.pr;
   const final = earned();
-  const result = rules.settle(save.pr, final.phasesCleared, final.rankedKills);
+  const result = rules.settle(save.pr, final);
   const record = final.score > save.bestScore;
   writeSave(save, {
     pr: result.newPr,

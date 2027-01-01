@@ -409,12 +409,13 @@ pub fn rank_info(pr: u32, mut out: [f64]) -> u32 {
 }
 
 @export("rank_settle")
-pub fn rank_settle(pr: u32, phases_cleared: u32, ranked_kills: u32, mut out: [f64]) -> u32 {
-    let r = settle(pr, phases_cleared, ranked_kills)
+pub fn rank_settle(pr: u32, phases_cleared: u32, ranked_kills: u32, score: f64, mut out: [f64]) -> u32 {
+    let r = settle(pr, phases_cleared, ranked_kills, score.to_u64())
     out[0] = r.phase_pr.to_f64()
     out[1] = r.kill_pr.to_f64()
     out[2] = r.cost.to_f64()
     out[3] = r.new_pr.to_f64()
+    out[4] = r.score_pr.to_f64()
     1
 }
 
@@ -446,7 +447,7 @@ pub fn root(flag: u32) -> u32 {
         let _ = game_events(game, mut rows)
         let _ = game_config(mut numbers)
         let _ = rank_info(0, mut numbers)
-        let _ = rank_settle(0, 0, 0, mut numbers)
+        let _ = rank_settle(0, 0, 0, 0.0, mut numbers)
         let _ = game_free(game)
     }
     flag

@@ -9,18 +9,18 @@ test "there are 6 ranks of 5 tiers" {
 }
 
 test "the rank goes up and down" {
-    assert zombie.settle(0, 0, 0).new_pr == 0
-    assert zombie.settle(90, 2, 59) == zombie.Settlement { phase_pr: 20, kill_pr: 2, cost: 0, new_pr: 112 }
-    assert zombie.settle(505, 1, 20).new_pr == 496
+    assert zombie.settle(0, 0, 0, 0).new_pr == 0
+    assert zombie.settle(90, 2, 59, 0) == zombie.Settlement { phase_pr: 20, kill_pr: 2, score_pr: 0, cost: 0, new_pr: 112 }
+    assert zombie.settle(505, 1, 20, 0).new_pr == 496
     assert zombie.rank_of(496).rank == 0
-    assert zombie.settle(zombie.MAX_PR - 5, 50, 0).new_pr == zombie.MAX_PR
+    assert zombie.settle(zombie.MAX_PR - 5, 50, 0, 0).new_pr == zombie.MAX_PR
 }
 
 test "no match result breaks the rank" (seed: u64, mut t: std.Tape) {
     let pr = t.pick(5000).to_u32()
     let phases = t.pick(4_000_000_000).to_u32()
     let kills = t.pick(4_000_000_000).to_u32()
-    assert zombie.settle(pr, phases, kills).new_pr <= zombie.MAX_PR
+    assert zombie.settle(pr, phases, kills, phases.to_u64() * 7919).new_pr <= zombie.MAX_PR
 }
 
 test "phases get harder up to the limits" {
@@ -61,4 +61,12 @@ test "maps come in many sizes, shapes and layouts, and a seed always gives the s
         assert map.cols >= 50 && map.rows >= 60 && map.cols <= 130 && map.rows <= 130
     }
     assert layouts.len() == 5 && wide > 5 && deep > 5
+}
+
+test "the score gives PR, up to a limit for each phase reached" {
+    assert zombie.settle(0, 2, 290, 23560) == zombie.Settlement { phase_pr: 20, kill_pr: 14, score_pr: 23, cost: 0, new_pr: 57 }
+    assert zombie.settle(0, 0, 0, 999).score_pr == 0
+    // Staying in the first phase forever pays as much as 10000 points do.
+    assert zombie.settle(0, 0, 0, 10000).score_pr == 10 && zombie.settle(0, 0, 0, 9000000000).score_pr == 10
+    assert zombie.settle(0, 2, 0, 9000000000).score_pr == 30
 }

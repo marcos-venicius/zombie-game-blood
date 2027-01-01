@@ -6,6 +6,9 @@ pub const PR_PER_TIER: u32 = 100
 pub const MAX_PR: u32 = 3000
 pub const PR_PER_PHASE: u32 = 10
 pub const KILLS_PER_PR: u32 = 20
+pub const SCORE_PER_PR: u64 = 1000
+/// What the score may give for each phase reached, so staying in an easy one pays little.
+pub const SCORE_PR_PER_PHASE: u32 = 10
 /// Each rank above Bronze makes a match this much more expensive.
 pub const COST_PER_RANK: u32 = 20
 /// Kills beyond this in one phase still score, but give no PR: otherwise phase 1 could be farmed forever.
@@ -36,16 +39,19 @@ pub fn rank_of(pr: u32) -> Rank {
 pub struct Settlement {
     phase_pr: u32
     kill_pr: u32
+    score_pr: u32
     cost: u32
     new_pr: u32
 }
 
 /// The PR after a match: what it earned, minus what it cost to play at that rank.
-pub fn settle(pr: u32, phases_cleared: u32, ranked_kills: u32) -> Settlement {
+pub fn settle(pr: u32, phases_cleared: u32, ranked_kills: u32, score: u64) -> Settlement {
     let phase_pr = phases_cleared.to_u64() * PR_PER_PHASE.to_u64()
     let kill_pr = (ranked_kills / KILLS_PER_PR).to_u64()
+    // The phase where the match ended was reached too.
+    let score_pr = std.num.min(score / SCORE_PER_PR, (phases_cleared.to_u64() + 1) * SCORE_PR_PER_PHASE.to_u64())
     let cost = rank_of(pr).cost
-    let gained = std.num.min(pr, MAX_PR).to_u64() + phase_pr + kill_pr
+    let gained = std.num.min(pr, MAX_PR).to_u64() + phase_pr + kill_pr + score_pr
     let left = if gained > cost.to_u64() { gained - cost.to_u64() } else { 0 }
-    Settlement { phase_pr: phase_pr.to_u32(), kill_pr: kill_pr.to_u32(), cost, new_pr: std.num.min(left, MAX_PR.to_u64()).to_u32() }
+    Settlement { phase_pr: phase_pr.to_u32(), kill_pr: kill_pr.to_u32(), score_pr: score_pr.to_u32(), cost, new_pr: std.num.min(left, MAX_PR.to_u64()).to_u32() }
 }

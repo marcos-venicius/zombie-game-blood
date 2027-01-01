@@ -233,6 +233,7 @@ input[type='range']:focus-visible, input[type='checkbox']:focus-visible { outlin
 .totals li { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid var(--line); opacity: 0; translate: -18px 0; transition: opacity 0.2s, translate 0.2s; }
 .totals .shown { opacity: 1; translate: 0 0; }
 .totals b { font: 400 24px/1.1 var(--stencil); }
+.totals small { display: block; font-size: 17px; opacity: 0.6; }
 #total { border: 0; font-weight: 700; }
 #total b { font-size: 34px; color: var(--amber); }
 

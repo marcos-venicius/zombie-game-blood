@@ -10,7 +10,7 @@ it('reads the configuration and the ranking', () => {
   expect(rules.config.step).toBeCloseTo(1 / 60);
   expect(rules.config.zombies.tank).toEqual({ radius: 0.85, height: 2.6 });
   expect(rules.rank(2950)).toEqual({ level: 29, rank: 5, tier: 5, entryCost: 100, progress: 50 });
-  expect(rules.settle(505, 1, 20)).toEqual({ phasePr: 10, killPr: 1, cost: 20, newPr: 496, delta: -9 });
+  expect(rules.settle(505, { phasesCleared: 1, rankedKills: 20, score: 3999 })).toEqual({ phasePr: 10, killPr: 1, scorePr: 3, cost: 20, newPr: 499, delta: -6 });
 });
 
 it('plays: moves, shoots, bombs and reports it all', () => {
