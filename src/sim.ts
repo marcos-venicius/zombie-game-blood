@@ -33,6 +33,7 @@ interface Exports {
   game_walls(game: bigint, out: number, length: number): number;
   game_spits(game: bigint, out: number, length: number): number;
   game_puddles(game: bigint, out: number, length: number): number;
+  game_portals(game: bigint, out: number, length: number): number;
   game_events(game: bigint, out: number, length: number): number;
   game_config(out: number, length: number): number;
   rank_info(pr: number, out: number, length: number): number;
@@ -143,6 +144,16 @@ export interface Spit extends Line {
   flight: number;
 }
 
+/** An opening in a building. `dx` and `dz` are the way it faces. */
+export interface Portal {
+  x: number;
+  z: number;
+  dx: number;
+  dz: number;
+  age: number;
+  timeLeft: number;
+}
+
 export type SimEvent =
   | { type: 'shot'; x: number; z: number; dx: number; dz: number; heavy: boolean }
   | { type: 'impact'; x: number; z: number; flesh: boolean }
@@ -162,7 +173,8 @@ export type SimEvent =
   /** The boss showed up or got angry, spat, and its acid landed. */
   | { type: 'roar'; x: number; z: number }
   | { type: 'spat'; x: number; z: number }
-  | { type: 'splash'; x: number; z: number };
+  | { type: 'splash'; x: number; z: number }
+  | { type: 'portal'; x: number; z: number };
 
 export interface RankInfo {
   /** 0 to 29. */
@@ -319,6 +331,8 @@ export async function loadRules(wasm: BufferSource) {
       spits: () =>
         list<Spit>(e.game_spits, 6, (v, a) => ({ from: { x: v[a], z: v[a + 1] }, to: { x: v[a + 2], z: v[a + 3] }, timeLeft: v[a + 4], flight: v[a + 5] })),
       puddles: () => list<Item>(e.game_puddles, 3, (v, a) => ({ x: v[a], z: v[a + 1], timeLeft: v[a + 2] })),
+      portals: () =>
+        list<Portal>(e.game_portals, 6, (v, a) => ({ x: v[a], z: v[a + 1], dx: v[a + 2], dz: v[a + 3], age: v[a + 4], timeLeft: v[a + 5] })),
       /** What happened since the last call. */
       takeEvents: () =>
         list<SimEvent>(e.game_events, 5, (v, a) => {
@@ -340,6 +354,7 @@ export async function loadRules(wasm: BufferSource) {
             case 14: return { type: 'roar', ...at };
             case 15: return { type: 'spat', ...at };
             case 16: return { type: 'splash', ...at };
+            case 17: return { type: 'portal', ...at };
             default: return { type: 'hurt' };
           }
         }),

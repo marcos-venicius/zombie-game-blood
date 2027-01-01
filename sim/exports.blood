@@ -280,6 +280,24 @@ pub fn game_puddles(game: u64, mut out: [f32]) -> u32 {
     })
 }
 
+@export("game_portals")
+pub fn game_portals(game: u64, mut out: [f32]) -> u32 {
+    with_sim(game, { mut s =>
+        let at: u64 = 0
+        for p in s.portals {
+            if at + 6 > out.len() { break }
+            out[at] = p.at.x.to_f32()
+            out[at + 1] = p.at.z.to_f32()
+            out[at + 2] = p.dx.to_f32()
+            out[at + 3] = p.dz.to_f32()
+            out[at + 4] = p.age.to_f32()
+            out[at + 5] = (p.seconds() - p.age).to_f32()
+            at += 6
+        }
+        (at / 6).to_u32()
+    })
+}
+
 /// Rows of kind, x, z and two extra numbers. Reading the events empties the list.
 @export("game_events")
 pub fn game_events(game: u64, mut out: [f32]) -> u32 {
@@ -304,6 +322,7 @@ pub fn game_events(game: u64, mut out: [f32]) -> u32 {
                 .Roar(p) => (14.0f32, p, 0.0f64, 0.0f64)
                 .Spat(p) => (15.0f32, p, 0.0f64, 0.0f64)
                 .Splash(p) => (16.0f32, p, 0.0f64, 0.0f64)
+                .PortalOpened(p) => (17.0f32, p, 0.0f64, 0.0f64)
             }
             out[at] = kind
             out[at + 1] = p.x.to_f32()
@@ -379,6 +398,7 @@ pub fn root(flag: u32) -> u32 {
         let _ = game_walls(game, mut rows)
         let _ = game_spits(game, mut rows)
         let _ = game_puddles(game, mut rows)
+        let _ = game_portals(game, mut rows)
         let _ = game_events(game, mut rows)
         let _ = game_config(mut numbers)
         let _ = rank_info(0, mut numbers)

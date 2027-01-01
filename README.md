@@ -52,6 +52,8 @@ A cada cinco fases não há X: há um **chefão**, e só se passa matando ele.
 - **Fúria:** cada zumbi morto enche a barra, e cada golpe levado tira metade dela. Com a barra cheia, uma **metralhadora**
   cai perto de você e espera 20 segundos. Ela atira mais rápido e mais forte, mas pesa, e quebra depois de 300 tiros.
   A cada uma que você pega na partida, a próxima pede mais 15 mortes.
+- **Portais:** de tempos em tempos, dois rombos se abrem nas paredes dos prédios, de preferência do lado oposto ao da horda, e saem
+  zumbis deles mesmo com a fase cheia. Ficar sem matar ninguém faz os próximos abrirem bem mais rápido. Na luta do chefão não há portais.
 - **Chefão:** a última fase de cada nível (5, 10, 15...) não tem zona para segurar. O chefão bate como os outros zumbis,
   só que mais forte, e cospe ácido: um brilho verde no chão mostra onde vai cair, e a poça continua queimando por 6 segundos.
   Contêineres e carros entre vocês bloqueiam o cuspe. Com menos da metade da vida ele cospe mais vezes, três de cada vez.
@@ -96,7 +98,7 @@ Para mudar a versão do Blood, troque `BLOOD_VERSION` e `BLOOD_SHA256` nesse arq
 - `src/assets/`: modelos 3D (GLB) e texturas. Para trocar um modelo, substitua o arquivo mantendo o nome.
   O soldado e os zumbis precisam trazer uma animação de andar. O jogo ajusta o tamanho sozinho.
 - `src/render/models.ts`: carrega e prepara os modelos. `horde.ts` anima a horda na placa de vídeo, `flames.ts` desenha o fogo,
-  `acid.ts`, o ácido do chefão, `signal.ts`, o sinalizador da bomba, e `glow.ts`, as luzes no chão.
+  `acid.ts`, o ácido do chefão, `portals.ts`, os portais nos prédios, `signal.ts`, o sinalizador da bomba, e `glow.ts`, as luzes no chão.
 - `src/render/street.ts`: a avenida, com chão, prédios, carros, contêineres, barreiras e mato.
 - `src/sound.ts`: os sons e a música, com o volume de cada um. Os arquivos ficam em `src/assets/sounds/`:
   Cada tiro soa conforme o que acerta: `flesh`, `metal` ou `concrete`, três de cada.

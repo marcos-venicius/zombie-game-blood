@@ -80,6 +80,22 @@ pub struct Puddle {
     time_left: f64
 }
 
+/// An opening in a building, which lets a few zombies out.
+@derive(Copy)
+pub struct Portal {
+    /// On the wall, and the direction it faces.
+    at: Point
+    dx: f64
+    dz: f64
+    age: f64 = 0.0
+    /// How many come out in all, and how many already did.
+    group: u32
+    released: u32 = 0
+}
+
+/// Seconds it stays open.
+pub fn Portal.seconds(p: Portal) -> f64 { PORTAL_WARNING + p.group.to_f64() * PORTAL_RELEASE + PORTAL_CLOSING }
+
 /// A medkit, a can of fuel or a minigun, floating in place until the player touches it or its time ends.
 @derive(Copy)
 pub struct Item {
@@ -118,6 +134,7 @@ pub enum Event {
     Roar(Point)
     Spat(Point)
     Splash(Point)
+    PortalOpened(Point)
 }
 
 /// Match totals, carried from one phase to the next.
@@ -163,6 +180,10 @@ pub struct Sim {
     minigun_drop: Option<Item> = .None
     fuel_drop: Option<Item> = .None
     walls: Vec<Wall>
+    portals: Vec<Portal>
+    portal_in: f64 = PORTAL_FIRST
+    /// Seconds since the last kill.
+    since_kill: f64 = 0.0
     spits: Vec<Spit>
     puddles: Vec<Puddle>
     /// The boss's whole life, or 0 in the phases without one.
@@ -205,6 +226,7 @@ pub fn Sim.new(phase: u32, seed: u32, totals: Totals) -> Sim {
         bombs: []
         medkits: []
         walls: []
+        portals: []
         spits: []
         puddles: []
         events: []
@@ -248,6 +270,7 @@ pub fn Sim.step(mut s: Sim, input: Input) {
         spit(mut s)
         move_acid(mut s)
         keep_spawning(mut s)
+        update_portals(mut s)
         update_medkits(mut s)
         update_minigun(mut s)
         update_fuel(mut s)
@@ -466,6 +489,7 @@ fn damage(mut s: Sim, i: u64, amount: f64, push_x: f64, push_z: f64, lift: f64) 
     s.totals.score += points
     if s.phase_kills < RANKED_KILLS_PER_PHASE { s.totals.ranked_kills += 1 }
     s.phase_kills += 1
+    s.since_kill = 0.0
     if s.totals.minigun == 0 { s.totals.fury = (s.totals.fury + 1.0).min(s.totals.fury_needed().to_f64()) }
 }
 
@@ -655,6 +679,110 @@ fn keep_spawning(mut s: Sim) {
         let kind = s.pick_kind()
         let _ = s.spawn(kind)
     }
+}
+
+/// Where the portals can open: the two sides of the street and its far end. The near end has no buildings.
+fn portal_places(map: GameMap) -> Vec<Portal> {
+    let places: Vec<Portal> = []
+    let side = map.half_x()
+    let end = map.half_z()
+    let z = PORTAL_SPACING - end
+    while z < end - PORTAL_SPACING / 2.0 {
+        places.push(Portal { at: Point { x: -side, z }, dx: 1.0, dz: 0.0, group: 0 })
+        places.push(Portal { at: Point { x: side, z }, dx: -1.0, dz: 0.0, group: 0 })
+        z += PORTAL_SPACING
+    }
+    let x = PORTAL_SPACING - side
+    while x < side - PORTAL_SPACING / 2.0 {
+        places.push(Portal { at: Point { x, z: -end }, dx: 0.0, dz: 1.0, group: 0 })
+        x += PORTAL_SPACING
+    }
+    places
+}
+
+/// Opens one near the player, on the side where there are fewer zombies.
+fn open_portal(mut s: Sim) {
+    let player = s.player.body.at()
+    // Which way the horde is, the near ones counting more.
+    let horde_x = 0.0
+    let horde_z = 0.0
+    for z in s.zombies {
+        let d = z.body.at().distance(player).max(1.0)
+        horde_x += (z.body.x - player.x) / (d * d)
+        horde_z += (z.body.z - player.z) / (d * d)
+    }
+    let weight = length2(horde_x, horde_z).max(0.000001)
+    let best: Option<Portal> = .None
+    let best_score = -std.f64.INFINITY
+    for place in portal_places(s.map) {
+        let d = place.at.distance(player)
+        if d < PORTAL_NEAREST { continue }
+        let taken = false
+        let crowded: f64 = 0.0
+        for open in s.portals {
+            let apart = open.at.distance(place.at)
+            if apart < 1.0 { taken = true }
+            if apart < PORTAL_APART { crowded = 15.0 }
+        }
+        if taken { continue }
+        let towards_horde = ((place.at.x - player.x) * horde_x + (place.at.z - player.z) * horde_z) / (d * weight)
+        let score = -towards_horde * 20.0 - (d - PORTAL_BEST).abs() - crowded + s.rng.next() * 6.0
+        if score > best_score {
+            best_score = score
+            best = .Some(place)
+        }
+    }
+    let .Some(found) = best else { return }
+    s.portals.push(Portal { group: portal_group(s.phase), ..found })
+    s.events.push(.PortalOpened(found.at))
+}
+
+fn update_portals(mut s: Sim) {
+    s.since_kill += STEP
+    if s.level.target_alive > 0 && s.boss_hp == 0.0 {
+        let impatience = ((s.since_kill - PORTAL_PATIENCE) / (PORTAL_IMPATIENT - PORTAL_PATIENCE)).max(0.0).min(1.0)
+        s.portal_in -= STEP * (1.0 + (PORTAL_HURRY - 1.0) * impatience)
+        if s.portal_in <= 0.0 {
+            s.portal_in = PORTAL_EVERY
+            for _ in 0..PORTALS_AT_ONCE { open_portal(mut s) }
+        }
+    }
+    for i in 0..s.portals.len() {
+        s.portals[i].age += STEP
+        let p = s.portals[i]
+        if p.released >= p.group || p.age < PORTAL_WARNING + p.released.to_f64() * PORTAL_RELEASE { continue }
+        s.portals[i].released += 1
+        // Not always in the middle of the opening.
+        let aside = (s.rng.next() - 0.5) * 1.6
+        come_out(mut s, Point { x: p.at.x + p.dx * 0.9 + p.dz * aside, z: p.at.z + p.dz * 0.9 + p.dx * aside })
+    }
+    s.portals.retain { p => p.age < p.seconds() }
+}
+
+/// A new zombie or, with the map full, the farthest of those left behind, as long as nobody sees it go.
+fn come_out(mut s: Sim, spot: Point) {
+    let limit = std.num.min(MAX_ALIVE, (s.level.target_alive.to_f64() * (1.0 + PORTAL_EXTRA)).to_u64())
+    if s.zombies.len() < limit {
+        let kind = s.pick_kind()
+        s.put(kind, spot)
+        return
+    }
+    let player = s.player.body.at()
+    let farthest: Option<u64> = .None
+    let distance = MIN_SPAWN_DISTANCE
+    for i in 0..s.zombies.len() {
+        let z = s.zombies[i]
+        let d = z.body.at().distance(player)
+        if d <= distance || z.burning > 0.0 || on_screen(s.camera, z.body.at()) { continue }
+        distance = d
+        farthest = .Some(i)
+    }
+    let .Some(i) = farthest else { return }
+    s.zombies[i].body.x = spot.x
+    s.zombies[i].body.z = spot.z
+    s.zombies[i].body.vx = 0.0
+    s.zombies[i].body.vz = 0.0
+    s.zombies[i].before = spot
 }
 
 fn use_medkit(mut s: Sim, input: Input) {

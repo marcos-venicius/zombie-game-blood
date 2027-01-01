@@ -1,0 +1,107 @@
+namespace zombie.portal_tests
+
+fn still() -> zombie.Input { zombie.Input { aim: zombie.Point { x: 0.0, z: 0.0 } } }
+
+/// Runs until a portal opens, without letting the player die. Returns the seconds it took.
+fn until_open(mut s: zombie.Sim, limit: f64) -> f64 {
+    let seconds: f64 = 0.0
+    while s.portals.len() == 0 && seconds < limit {
+        s.totals.hp = zombie.PLAYER_HP
+        s.step(still())
+        seconds += zombie.STEP
+    }
+    seconds
+}
+
+/// Runs for a while, without letting the player die.
+fn run(mut s: zombie.Sim, seconds: f64) {
+    for _ in 0..(seconds / zombie.STEP).round().to_u64() {
+        s.totals.hp = zombie.PLAYER_HP
+        s.step(still())
+    }
+}
+
+test "portals open in the buildings, away from the player and with free ground ahead" {
+    for seed in 0..20u32 {
+        let s = zombie.Sim.new(1 + seed % 4, seed * 31 + 1, zombie.Totals {})
+        let took = until_open(mut s, 30.0)
+        assert took < zombie.PORTAL_FIRST + 0.1
+        assert s.portals.len() == zombie.PORTALS_AT_ONCE
+        for p in s.portals {
+            let side = (p.at.x.abs() - s.map.half_x()).abs() < 0.001 && p.dx == -p.at.x / p.at.x.abs() && p.dz == 0.0
+            let end = (p.at.z + s.map.half_z()).abs() < 0.001 && p.dx == 0.0 && p.dz == 1.0
+            assert side || end
+            assert p.at.distance(s.player.body.at()) >= zombie.PORTAL_NEAREST
+            for out in 0..2u64 {
+                let far = 0.5 + out.to_f64()
+                let ahead = zombie.Point { x: p.at.x + p.dx * far, z: p.at.z + p.dz * far }
+                assert s.map.cells[s.map.cell_of(ahead).to_u64()] == 0
+            }
+        }
+        assert s.portals[0].at.distance(s.portals[1].at) > 1.0
+    }
+}
+
+test "zombies come out with the whole horde alive, up to a limit" {
+    let s = zombie.Sim.new(1, 5, zombie.Totals {})
+    while s.zombies.len() < s.level.target_alive { assert s.spawn(.Common) }
+    let usual = s.level.target_alive
+    let _ = until_open(mut s, 30.0)
+    assert s.zombies.len() == usual
+    run(mut s, zombie.PORTAL_WARNING - 0.1)
+    assert s.zombies.len() == usual
+    // Until these close, and before the next ones open.
+    run(mut s, 2.7)
+    let more = zombie.portal_group(1).to_u64() * zombie.PORTALS_AT_ONCE
+    assert s.zombies.len() == usual + more
+    assert s.portals.len() == 0
+
+    run(mut s, 120.0)
+    assert s.zombies.len().to_f64() <= usual.to_f64() * (1.0 + zombie.PORTAL_EXTRA)
+    assert s.zombies.len() > usual + more
+}
+
+test "not killing anyone makes them open sooner" {
+    let idle = zombie.Sim.new(1, 9, zombie.Totals {})
+    let idle_took = until_open(mut idle, 30.0)
+    let busy = zombie.Sim.new(1, 9, zombie.Totals {})
+    let busy_took: f64 = 0.0
+    while busy.portals.len() == 0 && busy_took < 30.0 {
+        busy.since_kill = 0.0
+        busy.totals.hp = zombie.PLAYER_HP
+        busy.step(still())
+        busy_took += zombie.STEP
+    }
+    assert (busy_took - zombie.PORTAL_FIRST).abs() < 0.1
+    assert idle_took < busy_took * 0.7
+}
+
+test "they open on the other side of the horde" {
+    let across: u64 = 0
+    let total: u64 = 0
+    for seed in 0..30u32 {
+        let s = zombie.Sim.new(4, seed * 17 + 3, zombie.Totals {})
+        // The player in the middle, and everyone to their left.
+        let middle = zombie.Point { x: 0.0, z: 0.0 }
+        s.player.body.x = middle.x
+        s.player.body.z = middle.z
+        for z in mut s.zombies {
+            z.body.x = -6.0
+            z.body.z = 0.0
+        }
+        s.portal_in = 0.0
+        s.step(still())
+        assert s.portals.len() == zombie.PORTALS_AT_ONCE
+        for p in s.portals {
+            total += 1
+            if p.at.x > -1.0 { across += 1 }
+        }
+    }
+    assert across * 10 >= total * 8
+}
+
+test "the boss fights without portals" {
+    let s = zombie.Sim.new(5, 3, zombie.Totals {})
+    run(mut s, 40.0)
+    assert s.portals.len() == 0
+}

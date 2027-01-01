@@ -35,6 +35,7 @@ const SOUNDS = {
   roar: { files: ['roar'], gain: 0.95, voices: 1, gap: 1 },
   spat: { files: ['spat'], gain: 0.8, voices: 2, gap: 0.2 },
   splash: { files: ['splash'], gain: 0.9, voices: 3, gap: 0.08 },
+  portal: { files: ['portal'], gain: 0.8, voices: 2, gap: 0.6 },
   bossdeath: { files: ['bossdeath'], gain: 1, voices: 1, gap: 1 },
   zone: { files: ['zone'], gain: 0.12, voices: 1, gap: 1.5 },
   tick: { files: ['tick'], gain: 0.3, voices: 8, gap: 0.03 },
@@ -247,6 +248,8 @@ export class Sound {
       if (e.type === 'impact') this.play(e.flesh ? 'flesh' : surfaceAt(e.x, e.z), this.from(player, e));
       else if (e.type === 'kill' && e.kind === 'boss') this.play('bossdeath', this.from(player, e, 40));
       else if (e.type === 'roar' || e.type === 'spat' || e.type === 'splash') this.play(e.type, this.from(player, e, e.type === 'roar' ? 60 : 24));
+      // Heard from afar, to know which side they come from.
+      else if (e.type === 'portal') this.play('portal', this.from(player, e, 60));
       else if (e.type === 'kill') this.play('fall', this.from(player, e), e.kind === 'tank' ? 0.6 : 1);
       else if (e.type === 'explosion') this.play('explosion', this.from(player, e, 40));
       else if (e.type === 'shot') this.play(e.heavy ? 'heavy' : 'shot');

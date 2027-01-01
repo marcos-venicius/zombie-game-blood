@@ -151,6 +151,42 @@ void main() {
   gl_FragColor = vec4(vec3(0.56, 0.74, 0.86) * light * 0.62, min(0.6, light * 0.16));
 }`;
 
+/** Width and height of a portal's plane, in meters. */
+const BREACH = { width: 6, height: 5.6 };
+const PORTAL = /* glsl */ `
+${NOISE}
+uniform float strength;
+uniform float open; // 0 is a closed wall, 1 is open all the way
+uniform float seed;
+uniform float day;
+varying vec2 vAt;
+void main() {
+  // In meters, from the middle of its base.
+  vec2 p = vec2(vAt.x * ${(BREACH.width / 2).toFixed(2)}, (vAt.y + 1.0) * ${(BREACH.height / 2).toFixed(2)});
+  // Broken masonry: big bites and small chips, none of them moving.
+  float chips = (noise(p * 1.1 + seed) - 0.5) * 0.9 + (noise(p * 3.4 + seed) - 0.5) * 0.42 + (noise(p * 9.0 + seed) - 0.5) * 0.14;
+  // It starts as a crack, and tears to the sides.
+  float half_width = 1.75 * open * open + 0.12 * open;
+  float top = 3.9 * min(1.0, open * 1.6);
+  float lean = (noise(vec2(p.y * 0.8, seed)) - 0.5) * 0.7;
+  float above = max(p.y - top + 1.3, 0.0) / 1.3;
+  float d = length(vec2((p.x + lean) / (half_width + 0.02), above)) - 1.0;
+  d = d * max(half_width, 0.25) + chips * min(1.0, open * 1.5) * 0.75;
+  float hole = (1.0 - smoothstep(-0.04, 0.05, d)) * smoothstep(0.0, 0.08, open);
+  // Smoke turning in the dark, lit from far inside.
+  vec2 s = p * 0.9 + vec2(noise(p * 1.3 + time * 0.35), noise(p * 1.3 - time * 0.3 + 5.0)) * 1.3;
+  float smoke = noise(s + vec2(0.0, -time * 0.5)) * 0.65 + noise(s * 2.3 + vec2(time * 0.3, -time * 0.8)) * 0.35;
+  float deep = smoothstep(0.0, 1.0, -d);
+  vec3 inside = vec3(0.2, 0.05, 0.022) * smoothstep(0.45, 0.9, smoke) * (0.15 + 0.85 * deep) + vec3(0.01, 0.007, 0.007);
+  // The broken edge smoulders here and there, and the wall around it is burnt.
+  float edge = exp(-abs(d) * 15.0) * smoothstep(0.42, 0.8, noise(p * 2.4 + vec2(seed, time * 0.7)));
+  float around = exp(-max(d, 0.0) * 2.3) * (1.0 - hole) * smoothstep(0.0, 0.3, open);
+  float fade = (1.0 - smoothstep(0.78, 1.0, abs(vAt.x))) * (1.0 - smoothstep(0.72, 0.98, vAt.y));
+  vec3 color = inside * hole + vec3(0.9, 0.3, 0.08) * edge * 0.55 + vec3(0.16, 0.04, 0.018) * around * mix(0.3, 0.14, day);
+  float hide = max(hole, around * (0.45 + 0.35 * smoke) * fade);
+  gl_FragColor = vec4(color * max(hole, fade), hide) * strength;
+}`;
+
 function material(fragmentShader: string, uniforms: Record<string, THREE.IUniform>): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     vertexShader: 'varying vec2 vAt; void main() { vAt = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
@@ -210,4 +246,9 @@ export function createLamp(): Glow {
 export function createPuddle(radius: number): Glow {
   const size = 2 * 1.45 * radius;
   return new THREE.Mesh(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), material(PUDDLE, { seed: { value: 0 }, day: glowDay }));
+}
+
+/** A breach in a wall, standing on its base and facing +Z. */
+export function createBreach(): Glow {
+  return new THREE.Mesh(new THREE.PlaneGeometry(BREACH.width, BREACH.height).translate(0, BREACH.height / 2, 0), material(PORTAL, { open: { value: 0 }, seed: { value: 0 }, day: glowDay }));
 }

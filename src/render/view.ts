@@ -7,6 +7,7 @@ import { createLamp, createTrail, glowDay, glowTime, setTrail } from './glow';
 import { HordeMesh } from './horde';
 import { AFTER_GHOST, createBombModel, createFuelModel, createMedkitModel, createMinigunItem, createMinigunModel, type Assets, type ItemModel } from './models';
 import { Particles } from './particles';
+import { Portals } from './portals';
 import { Signal, throwPose } from './signal';
 import { StreetBuilder, type Surface } from './street';
 
@@ -147,6 +148,7 @@ export class View {
   private readonly signal: Signal;
   private readonly leftHand = new THREE.Vector3();
   private readonly acid: Acid;
+  private readonly portals: Portals;
   private readonly flash = new THREE.PointLight(0xffc766, 0, 9);
   private readonly zoneFill: THREE.Mesh;
   private readonly zone = new THREE.Group();
@@ -176,6 +178,7 @@ export class View {
   constructor(canvas: HTMLCanvasElement, private readonly config: Config, private readonly assets: Assets) {
     this.street = new StreetBuilder(assets);
     this.acid = new Acid(config.acid, this.particles);
+    this.portals = new Portals(this.particles);
     this.signal = new Signal(config.bomb, this.puff, this.particles);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
@@ -186,7 +189,7 @@ export class View {
     Object.assign(this.sun.shadow.camera, { left: -34, right: 34, top: 30, bottom: -30, near: 1, far: 90 });
     this.sun.shadow.bias = -0.001;
     this.sun.shadow.normalBias = 0.04;
-    this.scene.add(this.sky, this.sun, this.sun.target, this.torch, this.torch.target, this.flare, ...this.lampLights, assets.soldier.root, this.particles.mesh, this.flash, this.blaze, this.flames.mesh, this.acid.group, this.signal.group, this.bomb, this.sketchMesh, this.arena);
+    this.scene.add(this.sky, this.sun, this.sun.target, this.torch, this.torch.target, this.flare, ...this.lampLights, assets.soldier.root, this.particles.mesh, this.flash, this.blaze, this.flames.mesh, this.acid.group, this.portals.group, this.signal.group, this.bomb, this.sketchMesh, this.arena);
 
     const capacity = config.maxAlive + config.maxCorpses;
     for (const kind of KINDS) {
@@ -336,6 +339,7 @@ export class View {
     this.drawSketch(sceneDt);
     this.drawBlasts(fireDt);
     this.acid.draw(sim.spits(), sim.puddles(), this.time, sceneDt);
+    this.portals.draw(sim.portals(), sceneDt);
     this.particles.update(sceneDt);
     this.flash.intensity *= Math.exp(-fireDt * (this.flash.intensity > 60 ? 9 : 30));
 
@@ -561,6 +565,7 @@ export class View {
     scale.setScalar(1);
     for (const z of sim.zombies()) {
       position.set(lerp(z.prevX, z.x, alpha), this.config.zombies[z.kind].height / 2, lerp(z.prevZ, z.z, alpha));
+      this.portals.comeOut(position);
       if (!this.inView(position)) continue;
       rotation.setFromEuler(euler.set(0, z.yaw, 0));
       const skin = tint(z.id, z.sinceHit < 0.07 ? 3 : 1);

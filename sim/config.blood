@@ -113,6 +113,30 @@ pub const ZONE_MAX_SECONDS: f64 = 30.0
 /// Speed the progress is lost at outside the zone, relative to the gain.
 pub const ZONE_DECAY: f64 = 0.5
 
+/// Portals open in the buildings and let a group out, so the horde never comes from behind only.
+pub const PORTAL_FIRST: f64 = 12.0
+pub const PORTAL_EVERY: f64 = 20.0
+/// Without killing anyone for a while, the wait for the next one runs up to this many times faster.
+pub const PORTAL_HURRY: f64 = 4.0
+/// Seconds without a kill until it starts to run faster, and until it is at its fastest.
+pub const PORTAL_PATIENCE: f64 = 2.5
+pub const PORTAL_IMPATIENT: f64 = 6.0
+/// Seconds of warning before the first zombie comes out, between two of them, and until it closes.
+pub const PORTAL_WARNING: f64 = 1.6
+pub const PORTAL_RELEASE: f64 = 0.35
+pub const PORTAL_CLOSING: f64 = 1.0
+/// Meters between two places where one can open, halfway between the street lamps.
+pub const PORTAL_SPACING: f64 = 16.0
+/// It never opens closer to the player than this, and prefers to be this far.
+pub const PORTAL_NEAREST: f64 = 9.0
+pub const PORTAL_BEST: f64 = 16.0
+/// How many more than usual may be alive because of the portals.
+pub const PORTAL_EXTRA: f64 = 0.6
+/// How many open at a time, apart from each other, and how many zombies come out of each.
+pub const PORTALS_AT_ONCE: u64 = 2
+pub const PORTAL_APART: f64 = 24.0
+pub fn portal_group(phase: u32) -> u32 { std.num.min<u32>(10, 4 + phase / 3) }
+
 pub const MAX_ALIVE: u64 = 300
 /// Zombies only appear outside this area around the player, which is what a 16:9 screen shows plus a margin.
 pub const SCREEN_SIDE: f64 = 33.0
