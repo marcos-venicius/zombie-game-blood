@@ -14,9 +14,8 @@ import wasmUrl from './zombie.wasm?url';
 type Mode = 'menu' | 'playing' | 'paused' | 'ending' | 'over';
 
 const PHASE_BREAK = 2.4;
+/** The match stands still while the soldier falls and the camera goes to them. */
 const DEATH_PAUSE = 3.4;
-/** Time slows down while the camera goes to the dead soldier. */
-const DEATH_SPEED = 0.35;
 /** Seconds between saves of the match. Closing the page also saves, but a crash doesn't get to. */
 const SAVE_EVERY = 1;
 /** After a long stall, drop the lost time instead of trying to catch up. */
@@ -195,7 +194,7 @@ function step(): void {
   } else if (wasRunning && state.status === 'dead') {
     mode = 'ending';
     keepPending();
-    breakLeft = DEATH_PAUSE * DEATH_SPEED;
+    breakLeft = DEATH_PAUSE;
     hud.banner('Você morreu', DEATH_PAUSE * 1000 + 500, 'dead');
   } else if (!wasRunning) {
     breakLeft -= config.step;
@@ -214,31 +213,31 @@ function frame(now: number): void {
 }
 
 function advance(now: number): void {
-  const real = Math.min(0.1, (now - lastFrame) / 1000);
-  const dt = mode === 'ending' ? real * DEATH_SPEED : real;
+  const dt = Math.min(0.1, (now - lastFrame) / 1000);
   lastFrame = now;
   const moving = mode === 'playing' || mode === 'ending';
   const scoreBefore = state.score;
-  if (moving) {
+  if (mode === 'ending') {
+    breakLeft -= dt;
+    if (breakLeft <= 0) endMatch();
+  } else if (mode === 'playing') {
     accumulator = Math.min(accumulator + dt, config.step * MAX_STEPS_PER_FRAME);
-    while (accumulator >= config.step) {
+    while (accumulator >= config.step && state.status !== 'dead') {
       step();
       accumulator -= config.step;
     }
-    if (state.status !== 'running' && breakLeft <= 0) {
-      if (state.status === 'dead') endMatch();
-      else {
-        enterPhase(state.phase + 1);
-        keepPending();
-        hud.phase(state.phase);
-      }
+    if (state.status === 'cleared' && breakLeft <= 0) {
+      enterPhase(state.phase + 1);
+      keepPending();
+      hud.phase(state.phase);
     }
   }
-  unsaved += real;
+  unsaved += dt;
   if (mode === 'playing' && unsaved >= SAVE_EVERY) keepPending();
   const events = sim.takeEvents();
   if (events.some((e) => e.type === 'hurt')) hud.hurt();
-  view.render(sim, state, events, accumulator / config.step, moving ? dt : 0);
+  // Dead, the scene stays on the last step.
+  view.render(sim, state, events, state.status === 'dead' ? 1 : accumulator / config.step, moving ? dt : 0);
   if (moving) sound.update(sim, state, events, dt);
   if (!moving) return;
   const aim = state.healing > 0 ? 'heal' : input.firing ? 'fire' : 'ready';

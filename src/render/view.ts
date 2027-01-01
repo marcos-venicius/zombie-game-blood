@@ -15,9 +15,8 @@ const FREE_TOP = 4.5;
 const FREE_BOTTOM = 5.5;
 /** Where the camera ends up when the soldier dies: close, but high enough to see over the cars. */
 const DEATH_OFFSET = new THREE.Vector3(1.2, 6.6, 3.9);
-/** In the slowed time of a death. */
-const DEATH_SECONDS = 0.95;
-const FALL_SECONDS = 0.2;
+const DEATH_SECONDS = 2.7;
+const FALL_SECONDS = 0.55;
 /** Who asks the system for less motion gets a fainter shake. */
 const SHAKE = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0.25 : 1;
 const MAX_BULLETS = 64;
@@ -273,7 +272,12 @@ export class View {
   render(sim: Sim, state: State, events: SimEvent[], alpha: number, dt: number): void {
     const { player } = state;
     if (dt > 0) this.keepPace();
-    this.time += dt;
+    const dead = state.status === 'dead';
+    // At a death everything freezes, but for the camera and the falling soldier.
+    const sceneDt = dead ? 0 : dt;
+    // An explosion still burns out, or it would hide the soldier.
+    const fireDt = this.blasts.length > 0 ? dt : sceneDt;
+    this.time += sceneDt;
     this.consumeEvents(events);
 
     const px = lerp(player.prevX, player.x, alpha);
@@ -284,21 +288,21 @@ export class View {
     this.drawItems(this.medkits, sim.medkits(), createMedkitModel);
     const minigun = sim.minigun();
     this.drawItems(this.minigunItem, minigun ? [minigun] : [], createMinigunItem);
-    this.drawBlasts(dt);
-    this.particles.update(dt);
-    this.flash.intensity *= Math.exp(-dt * (this.flash.intensity > 60 ? 9 : 30));
+    this.drawBlasts(fireDt);
+    this.particles.update(sceneDt);
+    this.flash.intensity *= Math.exp(-fireDt * (this.flash.intensity > 60 ? 9 : 30));
 
     this.zoneFill.scale.setScalar(Math.max(0.001, state.held / state.holdSeconds));
 
-    this.follow(state.status === 'dead', px, pz, dt);
+    this.follow(dead, px, pz, dt);
     this.shake *= Math.exp(-dt * 5);
-    if (state.status === 'dead') this.closeUp = Math.min(1, this.closeUp + dt / DEATH_SECONDS);
+    if (dead) this.closeUp = Math.min(1, this.closeUp + dt / DEATH_SECONDS);
     this.camera.position.copy(this.focus).add(position.lerpVectors(CAMERA_OFFSET, DEATH_OFFSET, THREE.MathUtils.smootherstep(this.closeUp, 0, 1)));
     this.camera.lookAt(this.focus);
     this.shakeCamera();
     this.camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(matrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
-    this.drawHorde(sim, alpha, dt);
+    this.drawHorde(sim, alpha, sceneDt);
     this.sun.position.set(this.focus.x - 14, 34, this.focus.z - 12);
     this.sun.target.position.copy(this.focus);
 
@@ -318,7 +322,7 @@ export class View {
       target.x = THREE.MathUtils.clamp(focus.x, x - side, x + side);
       target.z = THREE.MathUtils.clamp(focus.z, z - FREE_BOTTOM, z + FREE_TOP);
     }
-    focus.lerp(target, 1 - Math.exp(-dt * (dead ? 10 : 7)));
+    focus.lerp(target, 1 - Math.exp(-dt * (dead ? 3.5 : 7)));
   }
 
   /** Waves that never line up feel like a blow; pure random numbers feel like static. */
