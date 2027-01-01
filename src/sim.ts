@@ -42,8 +42,12 @@ interface Exports {
   rank_settle(pr: number, phasesCleared: number, rankedKills: number, out: number, length: number): number;
 }
 
-export const KINDS = ['common', 'runner', 'tank', 'boss', 'bloater'] as const;
+export const KINDS = ['common', 'runner', 'tank', 'boss', 'bloater', 'charger', 'summoner'] as const;
 export type ZombieKind = (typeof KINDS)[number];
+/** The bosses that take turns. The first one is the spitter. */
+export type BossKind = 'boss' | 'charger' | 'summoner';
+export const isBoss = (kind: ZombieKind): kind is BossKind => kind === 'boss' || kind === 'charger' || kind === 'summoner';
+const ACTS = ['walk', 'aim', 'charge', 'dizzy', 'call'] as const;
 /** The cards to choose from between phases, in the order of sim/cards.blood. */
 export const CARDS = ['piercing', 'trigger', 'bomber', 'napalm', 'boots', 'vest', 'coldblood', 'tank', 'barrel', 'rubberboots', 'rhythm'] as const;
 export type CardName = (typeof CARDS)[number];
@@ -202,6 +206,8 @@ export type SimEvent =
   | { type: 'splash'; x: number; z: number }
   | { type: 'portal'; x: number; z: number }
   | { type: 'burst'; x: number; z: number }
+  /** The charger took aim, ran and hit an obstacle. The summoner called its dead. */
+  | { type: 'aimed' | 'charged' | 'crashed' | 'called'; x: number; z: number }
   /** Kills gave some life back. */
   | { type: 'mended'; x: number; z: number; life: number };
 
@@ -262,6 +268,8 @@ export async function loadRules(wasm: BufferSource) {
       tank: { radius: c[16], height: c[17] },
       boss: { radius: c[24], height: c[25] },
       bloater: { radius: c[28], height: c[29] },
+      charger: { radius: c[31], height: c[32] },
+      summoner: { radius: c[33], height: c[34] },
     } satisfies Record<ZombieKind, { radius: number; height: number }>,
   };
 
@@ -331,7 +339,11 @@ export async function loadRules(wasm: BufferSource) {
           fuel: s[29],
           fuelIn: s[30],
           /** Only in the phases with a boss, which have no zone. */
-          boss: s[32] === 1 ? { hp: s[33], maxHp: s[34], x: s[35], z: s[36] } : null,
+          boss: s[32] === 1 ? {
+            kind: KINDS[s[44]] as BossKind, hp: s[33], maxHp: s[34], x: s[35], z: s[36],
+            /** What it is doing, how far into it from 0 to 1, and which way the charger runs. */
+            act: ACTS[s[45]], progress: s[46], dx: s[47], dz: s[48],
+          } : null,
           /** Kills in a row, what they multiply the points by, and the share of time left for the next one. */
           streak: { kills: s[37], times: s[38], left: s[39] },
           cards: s[40],
@@ -403,6 +415,10 @@ export async function loadRules(wasm: BufferSource) {
             case 17: return { type: 'portal', ...at };
             case 18: return { type: 'burst', ...at };
             case 19: return { type: 'mended', ...at, life: v[a + 3] };
+            case 20: return { type: 'aimed', ...at };
+            case 21: return { type: 'charged', ...at };
+            case 22: return { type: 'crashed', ...at };
+            case 23: return { type: 'called', ...at };
             default: return { type: 'hurt' };
           }
         }),

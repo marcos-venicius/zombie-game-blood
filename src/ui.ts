@@ -1,4 +1,4 @@
-import type { Card, CardName, Config, Item, Point, RankInfo, Settlement, State } from './sim';
+import type { BossKind, Card, CardName, Config, Item, Point, RankInfo, Settlement, State } from './sim';
 import type { Cue } from './sound';
 import type { Save } from './storage';
 
@@ -17,6 +17,7 @@ const RANKS = [
   { name: 'Diamante', color: '#7db4f0', emblem: 'diamond' },
   { name: 'Mestre', color: '#ff4a2e', emblem: 'master' },
 ];
+const BOSS_NAMES: Record<BossKind, string> = { boss: 'Cuspidor', charger: 'Investida', summoner: 'Invocador' };
 const TIERS = 5;
 const PR_PER_TIER = 100;
 const nameOf = (r: RankInfo) => RANKS[r.rank].name;
@@ -82,7 +83,7 @@ export class Hud {
 
   /** A phase begins: everything shows for a moment, then shrinks to the corners and leaves the view free. */
   phase({ phase, boss }: State, again = false): void {
-    if (boss) this.banner(again ? 'Chefão: tente de novo' : `Fase ${phase}: chefão`, 2200, 'boss');
+    if (boss) this.banner(again ? `${BOSS_NAMES[boss.kind]}: tente de novo` : `Chefão: ${BOSS_NAMES[boss.kind]}`, 2200, 'boss');
     else this.banner(`Fase ${phase}`, 1400);
     $('hud').classList.remove('compact');
     clearTimeout(this.compactTimer);
@@ -108,6 +109,7 @@ export class Hud {
     $('mission').classList.toggle('no-zone', !!boss);
     $('boss').hidden = !boss || sim.status !== 'running';
     if (boss) {
+      this.set('boss-name', BOSS_NAMES[boss.kind]);
       this.fill('boss-bar', boss.hp / boss.maxHp);
       // Falls behind like the one of the player.
       this.fill('boss-ghost', boss.hp / boss.maxHp);
@@ -160,7 +162,7 @@ export class Hud {
     this.ready = ready;
 
     const radius = this.config.zoneRadius;
-    this.point('pointer', boss ?? goal, project, player, boss ? this.config.zombies.boss.radius : radius, sim.status === 'running');
+    this.point('pointer', boss ?? goal, project, player, boss ? this.config.zombies[boss.kind].radius : radius, sim.status === 'running');
     const nearest = medkits.reduce<Point | null>((a, b) => (a && distance(a, player) <= distance(b, player) ? a : b), null);
     this.point('gun-pointer', minigun ?? goal, project, player, 0, sim.status === 'running' && !!minigun);
     this.point('fuel-pointer', fuel ?? goal, project, player, 0, sim.status === 'running' && !!fuel && sim.fuel < sim.fuelCarried);

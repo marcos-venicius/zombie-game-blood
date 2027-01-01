@@ -8,7 +8,7 @@
   raio de 3 m: machuca o jogador e mata os zumbis comuns em volta. Deixa uma poça de ácido por 4 s, menor que a do chefão. Um
   inchado pode detonar outro.
 - [x] **3. Cartas entre as fases:** escolhe 1 de 3, e ela vale até o fim da partida. As fases altas ficam mais duras para compensar.
-- [ ] **4. Chefões diferentes, com falas** em voz grave de monstro. Eles se revezam a cada 5 fases, e "Falas" no menu também os desliga.
+- [x] **4. Chefões diferentes, com falas** em voz grave de monstro. Eles se revezam a cada 5 fases, e "Falas" no menu também os desliga.
 
 ### Cartas
 

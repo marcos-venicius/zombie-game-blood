@@ -1,0 +1,135 @@
+namespace zombie.bosses_tests
+
+fn still() -> zombie.Input { zombie.Input { aim: zombie.Point { x: 0.0, z: 0.0 } } }
+
+/// Only the boss and the player, this far apart on an empty arena.
+fn duel(phase: u32, ahead: f64) -> zombie.Sim {
+    let s = zombie.Sim.new(phase, 7, zombie.Totals {})
+    s.level.target_alive = 0
+    s.zombies.retain { z => z.kind.is_boss() }
+    for cell in mut s.map.cells { cell = 0 }
+    s.map.blocks.clear()
+    s.player.body.x = 0.0
+    s.player.body.z = 10.0
+    s.zombies[0].body.x = 0.0
+    s.zombies[0].body.z = 10.0 - ahead
+    s.zombies[0].sees_player = true
+    s.act_in = 0.0
+    s.events.clear()
+    s
+}
+
+/// Steps until the boss does this, or too long passes.
+fn until(mut s: zombie.Sim, act: zombie.Act, input: zombie.Input) -> bool {
+    for _ in 0..600u64 {
+        if s.act == act { return true }
+        s.step(input)
+    }
+    false
+}
+
+test "the bosses take turns" {
+    assert zombie.boss_kind(5) == .Boss && zombie.boss_kind(10) == .Charger && zombie.boss_kind(15) == .Summoner
+    assert zombie.boss_kind(20) == .Boss && zombie.boss_kind(25) == .Charger && zombie.boss_kind(300) == .Summoner
+    for phase in [5u32, 10u32, 15u32, 20u32] {
+        let s = zombie.Sim.new(phase, 3, zombie.Totals {})
+        let .Some(boss) = s.boss() else { assert false; return }
+        assert boss.kind == zombie.boss_kind(phase)
+    }
+}
+
+test "the charger aims, runs over who stands still, and not over who steps aside in time" {
+    let s = duel(10, 14.0)
+    assert until(mut s, .Aim, still())
+    assert until(mut s, .Charge, still())
+    for _ in 0..70u64 { s.step(still()) }
+    assert s.totals.hp == zombie.PLAYER_HP - zombie.CHARGE_DAMAGE && s.spits.len() == 0
+    let quick = duel(10, 14.0)
+    assert until(mut quick, .Aim, still())
+    let aside = zombie.Input { aim: zombie.Point { x: 0.0, z: 0.0 }, move_x: 1.0 }
+    while quick.act_left > zombie.CHARGE_LOCK { quick.step(still()) }
+    for _ in 0..80u64 { quick.step(aside) }
+    assert quick.totals.hp == zombie.PLAYER_HP
+}
+
+test "a wall makes the charger dizzy, and it is hurt more" {
+    let s = duel(10, 9.0)
+    // Right behind the player, the near end of the street.
+    s.player.body.z = s.map.half_z() - 1.5
+    s.zombies[0].body.z = s.player.body.z - 9.0
+    assert until(mut s, .Aim, still())
+    while s.act_left > zombie.CHARGE_LOCK { s.step(still()) }
+    for _ in 0..90u64 { s.step(zombie.Input { aim: zombie.Point { x: 0.0, z: 0.0 }, move_x: 1.0 }) }
+    assert s.act == .Dizzy
+    let before = s.zombies[0].hp
+    s.bombs.push(zombie.Bomb { at: s.zombies[0].body.at(), time_left: 0.0 })
+    s.step(still())
+    assert (before - s.zombies[0].hp - zombie.BOMB_DAMAGE * zombie.DIZZY_HURT).abs() < 0.01
+    for _ in 0..(zombie.DIZZY_SECONDS * 60.0).to_u64() { s.step(still()) }
+    assert s.act != .Dizzy
+}
+
+test "the charger throws the others out of its way" {
+    let s = duel(10, 16.0)
+    for i in 0..4u64 {
+        assert s.spawn(.Common)
+        s.zombies[i + 1].body.x = 0.0
+        s.zombies[i + 1].body.z = 2.0 + i.to_f64() * 1.0
+        s.zombies[i + 1].speed = 0.0
+    }
+    assert until(mut s, .Charge, still())
+    for _ in 0..60u64 { s.step(still()) }
+    assert s.zombies.len() == 1 && s.boss() is .Some(_)
+}
+
+test "angry, the charger runs twice in a row" {
+    let s = duel(10, 12.0)
+    s.totals.hp = 100.0
+    s.zombies[0].hp = s.boss_hp * 0.4
+    let runs: u64 = 0
+    let aims: u64 = 0
+    for _ in 0..330u64 {
+        s.totals.hp = 100.0
+        s.events.clear()
+        s.step(still())
+        for e in s.events {
+            if e is .Charged(_) { runs += 1 }
+            if e is .Aimed(_) { aims += 1 }
+        }
+    }
+    assert s.angry && runs >= 2 && aims >= 2
+}
+
+test "the summoner calls its dead through portals, up to a limit" {
+    let s = duel(15, 20.0)
+    assert until(mut s, .Call, still())
+    assert s.portals.len() == 0
+    for _ in 0..(zombie.CALL_SECONDS * 60.0).to_u64() + 2 { s.step(still()) }
+    assert s.portals.len() == zombie.CALL_PORTALS && s.act == .Walk
+    for _ in 0..300u64 {
+        s.totals.hp = 100.0
+        s.step(still())
+    }
+    assert s.zombies.len() == 1 + zombie.CALL_PORTALS * zombie.CALL_GROUP.to_u64()
+    s.zombies[0].hp = s.boss_hp * 0.4
+    let most: u64 = 0
+    for _ in 0..3600u64 {
+        s.totals.hp = 100.0
+        s.step(still())
+        most = std.num.max(most, s.zombies.len())
+    }
+    assert most > 15 && most <= zombie.CALL_ALIVE && s.boss() is .Some(_)
+}
+
+test "killing any of the bosses ends its phase, and the next one starts calm" {
+    for phase in [10u32, 15u32] {
+        let s = duel(phase, 12.0)
+        assert until(mut s, if phase == 10 { zombie.Act.Charge } else { zombie.Act.Call }, still())
+        s.zombies[0].hp = 1.0
+        s.bombs.push(zombie.Bomb { at: s.zombies[0].body.at(), time_left: 0.0 })
+        s.step(still())
+        assert s.status == .Cleared && s.zombies.len() == 0
+        let next = zombie.Sim.new(phase + 1, 1, s.totals)
+        assert next.act == .Walk && next.boss() is .None
+    }
+}

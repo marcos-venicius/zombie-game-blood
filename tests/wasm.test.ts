@@ -150,6 +150,31 @@ it('counts kills in a row', () => {
   sim.free();
 });
 
+it('brings a boss that charges and one that calls the dead', () => {
+  const fights = [
+    [10, 'charger', ['aimed', 'charged'], ['aim', 'charge']],
+    [15, 'summoner', ['called', 'portal'], ['call']],
+  ] as const;
+  for (const [phase, kind, events, acts] of fights) {
+    const seen = new Set<string>();
+    for (let seed = 1; seed < 9; seed++) {
+      const sim = rules.newMatch(phase, seed);
+      expect(sim.state().boss).toMatchObject({ kind, act: 'walk', progress: 0 });
+      expect(rules.config.zombies[kind].height).toBeGreaterThan(rules.config.zombies.tank.height);
+      for (let i = 0; i < 60 * 40 && sim.state().status === 'running'; i++) {
+        sim.step(still);
+        for (const e of sim.takeEvents()) seen.add(e.type);
+        const boss = sim.state().boss!;
+        seen.add(boss.act);
+        if (boss.act === 'charge') expect(Math.hypot(boss.dx, boss.dz)).toBeCloseTo(1, 3);
+      }
+      sim.free();
+    }
+    for (const name of [...events, ...acts]) expect(seen).toContain(name);
+    expect(seen).not.toContain('spat');
+  }
+});
+
 it('brings a boss that spits acid', () => {
   const sim = rules.newMatch(5, 7);
   const { boss } = sim.state();

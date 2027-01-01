@@ -24,7 +24,7 @@ test "the last phase of each level has one boss, out of sight, and the others ha
     for phase in 1..21u32 {
         let s = zombie.Sim.new(phase, phase * 77, zombie.Totals {})
         let bosses: u64 = 0
-        for z in s.zombies { if z.kind == .Boss { bosses += 1 } }
+        for z in s.zombies { if z.kind.is_boss() { bosses += 1 } }
         assert bosses == (if phase % 5 == 0 { 1u64 } else { 0u64 })
         if s.boss() is .Some(boss) { assert !zombie.on_screen(s.player.body.at(), boss.body.at()) }
     }

@@ -131,6 +131,33 @@ void main() {
   gl_FragColor = vec4(color * strength, (alpha + (1.0 - alpha) * stain * 0.55) * strength);
 }`;
 
+const LANE = /* glsl */ `
+${NOISE}
+uniform float strength;
+uniform float progress; // how far into the aim, from 0 to 1
+uniform float day;
+uniform vec2 size; // width and length, in meters
+varying vec2 vAt;
+void main() {
+  // In meters: x across the way it will run, y from its feet on.
+  vec2 p = vec2(vAt.x * size.x * 0.5, (vAt.y + 1.0) * size.y * 0.5);
+  // Neither side is straight.
+  p.x += (noise(vec2(p.y * 0.35, 8.0)) - 0.5) * 1.1;
+  float half_width = size.x * 0.34 * (0.7 + 0.6 * noise(vec2(p.y * 0.6, 4.0)));
+  float rough = (noise(p * 1.7) - 0.5) * 0.9 + (noise(p * 5.5) - 0.5) * 0.35;
+  float inside = 1.0 - smoothstep(half_width - 0.9, half_width + 0.25, abs(p.x) + rough * 0.9);
+  // Runs out from its feet, and fades where the run ends.
+  float reach = size.y * min(1.0, progress * 2.6);
+  float ends = smoothstep(0.0, 1.3, p.y + rough) * (1.0 - smoothstep(reach - 2.5, reach, p.y + rough));
+  // Dust shaken off the ground, moving the way it will run, over cracks that heat up.
+  float dust = noise(vec2(p.x * 1.6, p.y * 0.45 - time * 5.0)) * 0.6 + noise(vec2(p.x * 3.6, p.y * 1.1 - time * 8.0)) * 0.4;
+  float crack = abs(noise(p * vec2(1.5, 0.9) + 9.0) - 0.5) + abs(noise(p * 3.7) - 0.5) * 0.4;
+  float heat = (1.0 - smoothstep(0.0, 0.07, crack)) * (0.3 + 0.7 * progress) * smoothstep(0.35, 0.7, noise(p * 0.8 + 3.0));
+  float shape = inside * ends * strength;
+  vec3 color = vec3(0.3, 0.085, 0.05) * (0.3 + 0.9 * dust) * (0.5 + 0.5 * progress) * mix(0.6, 1.0, day) + vec3(0.62, 0.2, 0.07) * heat * 0.5;
+  gl_FragColor = vec4(color * shape, (0.4 + 0.3 * dust) * shape);
+}`;
+
 /** Half of the side of the soldier's light, in meters. */
 const LAMP_REACH = 4.4;
 const LAMP = /* glsl */ `
@@ -234,6 +261,19 @@ export function setTrail(trail: Glow, length: number, strength: number): void {
   trail.scale.set(TRAIL_WIDTH, 1, long);
   uniforms.size.value.set(TRAIL_WIDTH, long);
   uniforms.len.value = length;
+  uniforms.strength.value = strength;
+}
+
+/** The way the charger is about to run, from the origin along +Z. Use setLane to give it a length. */
+export function createLane(): Glow {
+  return new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).rotateY(Math.PI).translate(0, 0, 0.5), material(LANE, { size: { value: new THREE.Vector2(1, 1) }, progress: { value: 0 }, day: glowDay }));
+}
+
+export function setLane(lane: Glow, width: number, length: number, progress: number, strength: number): void {
+  const { uniforms } = lane.material;
+  lane.scale.set(width, 1, length);
+  uniforms.size.value.set(width, length);
+  uniforms.progress.value = progress;
   uniforms.strength.value = strength;
 }
 

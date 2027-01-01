@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { KINDS, type Block, type Bomb, type Config, type Item, type Line, type Sim, type SimEvent, type State, type ZombieKind } from '../sim';
+import { KINDS, isBoss, type Block, type Bomb, type Config, type Item, type Line, type Sim, type SimEvent, type State, type ZombieKind } from '../sim';
 import { isNight } from '../phase';
 import { ACID, Acid } from './acid';
 import { Flames } from './flames';
+import { BossMoves } from './boss';
 import { createLamp, createTrail, glowDay, glowTime, setTrail } from './glow';
 import { HordeMesh } from './horde';
 import { AFTER_GHOST, createBombModel, createFuelModel, createMedkitModel, createMinigunItem, createMinigunModel, type Assets, type ItemModel } from './models';
@@ -45,11 +46,19 @@ const LIGHTS = {
   night: { sky: 0x8fa9d6, ground: 0x4a5266, ambient: 1.7, sun: 0x9db8ec, sunPower: 0.9, outside: 0x11151c, exposure: 1.15 },
 };
 
+/** What flies when the charger runs or hits something, and out of a dead summoner. */
+const DUST = 0x8d8272;
+const RUBBLE = 0x57534c;
+const ASH = 0x3a3330;
+
+/** The light over the boss at night, which is always the summoner: the others only come by day. */
+const BOSS_LIGHT = 0x8d7f6d;
+
 /** What flies out of a bloater, much darker than the light of the acid, and the mist left in the air. */
 const SPLATTER = { acid: 0x46560b, flesh: 0x2d0a07, mist: [0x6f7d2a, 0x566322, 0x3f4620] };
 
 /** Meters each kind covers in one walk cycle; a bit longer than the real stride, so quick zombies don't flutter. */
-const STRIDE: Record<ZombieKind, number> = { common: 5.2, runner: 3.4, tank: 7.5, boss: 9.5, bloater: 4.6 };
+const STRIDE: Record<ZombieKind, number> = { common: 5.2, runner: 3.4, tank: 7.5, boss: 9.5, bloater: 4.6, charger: 8.5, summoner: 6.5 };
 const SOLDIER_STRIDE = 3.6;
 const LAMP_LIGHTS = 2;
 /** Zombies farther than this from what the camera sees are skipped. Leaves room for their shadows. */
@@ -152,6 +161,7 @@ export class View {
   private readonly leftHand = new THREE.Vector3();
   private readonly acid: Acid;
   private readonly portals: Portals;
+  private readonly bossMoves: BossMoves;
   private readonly flash = new THREE.PointLight(0xffc766, 0, 9);
   private readonly zoneFill: THREE.Mesh;
   private readonly zone = new THREE.Group();
@@ -182,6 +192,7 @@ export class View {
     this.street = new StreetBuilder(assets);
     this.acid = new Acid(config.acid, this.particles);
     this.portals = new Portals(this.particles);
+    this.bossMoves = new BossMoves(config, this.particles);
     this.signal = new Signal(config.bomb, this.puff, this.particles);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
@@ -192,7 +203,7 @@ export class View {
     Object.assign(this.sun.shadow.camera, { left: -34, right: 34, top: 30, bottom: -30, near: 1, far: 90 });
     this.sun.shadow.bias = -0.001;
     this.sun.shadow.normalBias = 0.04;
-    this.scene.add(this.sky, this.sun, this.sun.target, this.torch, this.torch.target, this.flare, ...this.lampLights, assets.soldier.root, this.particles.mesh, this.flash, this.blaze, this.flames.mesh, this.acid.group, this.portals.group, this.signal.group, this.bomb, this.sketchMesh, this.arena);
+    this.scene.add(this.sky, this.sun, this.sun.target, this.torch, this.torch.target, this.flare, ...this.lampLights, assets.soldier.root, this.particles.mesh, this.flash, this.blaze, this.flames.mesh, this.acid.group, this.portals.group, this.bossMoves.group, this.signal.group, this.bomb, this.sketchMesh, this.arena);
 
     const capacity = config.maxAlive + config.maxCorpses;
     for (const kind of KINDS) {
@@ -285,7 +296,7 @@ export class View {
     this.surfaces = street.surfaces;
     this.scene.add(this.arena);
     this.flare.position.set(goal.x, 1.6, goal.z);
-    this.flare.color.setHex(boss ? ACID : 0xff3b22);
+    this.flare.color.setHex(boss ? BOSS_LIGHT : 0xff3b22);
     this.zone.position.set(goal.x, 0, goal.z);
     this.zone.visible = !boss;
     this.focus.set(player.x, 0, player.z);
@@ -343,6 +354,7 @@ export class View {
     this.drawBlasts(fireDt);
     this.acid.draw(sim.spits(), sim.puddles(), this.time, sceneDt);
     this.portals.draw(sim.portals(), sceneDt);
+    this.bossMoves.draw(state, this.blocks, sceneDt);
     this.particles.update(sceneDt);
     this.flash.intensity *= Math.exp(-fireDt * (this.flash.intensity > 60 ? 9 : 30));
 
@@ -506,8 +518,8 @@ export class View {
           this.particles.burst(e.flesh ? 3 : 4, e.x, this.config.gunHeight, e.z, e.flesh ? PALETTE.blood : PALETTE.sparks, { speed: 4, up: 3, size: e.flesh ? 0.11 : 0.07, life: 0.35, gravity: 14 });
           break;
         case 'kill':
-          if (e.kind === 'boss') {
-            this.particles.burst(60, e.x, 2, e.z, ACID, { speed: 9, up: 9, size: 0.2, life: 1.2, gravity: 16 });
+          if (isBoss(e.kind)) {
+            this.particles.burst(60, e.x, 2, e.z, e.kind === 'boss' ? ACID : e.kind === 'charger' ? PALETTE.blood : ASH, { speed: 9, up: 9, size: 0.2, life: 1.2, gravity: 16 });
             this.particles.burst(40, e.x, 2, e.z, PALETTE.blood, { speed: 7, up: 7, size: 0.2, life: 1, gravity: 16 });
             this.shake = Math.max(this.shake, 2);
             break;
@@ -548,6 +560,18 @@ export class View {
         case 'spat':
           this.particles.burst(12, e.x, 3, e.z, ACID, { speed: 4, up: 2, size: 0.12, life: 0.5, gravity: 12 });
           break;
+        case 'charged':
+          this.particles.burst(20, e.x, 0.3, e.z, DUST, { speed: 5, up: 4, size: 0.26, life: 0.9, gravity: 6 });
+          this.shake = Math.max(this.shake, 0.6);
+          break;
+        case 'crashed':
+          // Pieces of what it hit.
+          for (const size of [0.1, 0.2, 0.32]) this.particles.burst(16, e.x, 1.2, e.z, size > 0.3 ? DUST : RUBBLE, { speed: 9 - size * 12, up: 8, size, life: 1.2, gravity: 15 });
+          this.shake = Math.max(this.shake, 2 / (1 + (Math.hypot(e.x - this.focus.x, e.z - this.focus.z) / 14) ** 2));
+          break;
+        case 'called':
+          this.shake = Math.max(this.shake, 0.5);
+          break;
         case 'splash':
           this.particles.burst(26, e.x, 0.2, e.z, ACID, { speed: 5.5, up: 6, size: 0.14, life: 0.7, gravity: 16 });
           break;
@@ -578,12 +602,15 @@ export class View {
       position.set(lerp(z.prevX, z.x, alpha), this.config.zombies[z.kind].height / 2, lerp(z.prevZ, z.z, alpha));
       this.portals.comeOut(position);
       if (!this.inView(position)) continue;
-      rotation.setFromEuler(euler.set(0, z.yaw, 0));
+      const steps = state.boss && isBoss(z.kind) ? this.bossMoves.pose(state.boss, z, position, rotation, this.time) : null;
+      if (steps === null) rotation.setFromEuler(euler.set(0, z.yaw, 0));
       const skin = tint(z.id, z.sinceHit < 0.07 ? 3 : 1);
-      if (z.kind === 'boss') {
+      if (isBoss(z.kind)) {
         // Shot all the time, a strong flash would hide it. Redder once it is angry.
         const angry = !!state.boss && state.boss.hp < state.boss.maxHp / 2;
-        skin.setRGB(angry ? 1.2 : 0.92, angry ? 0.85 : 1.15, angry ? 0.7 : 0.88).multiplyScalar(z.sinceHit < 0.05 ? 1.35 : 1);
+        // Only the spitter is greenish.
+        const calm = { boss: [0.92, 1.15, 0.88], charger: [0.98, 0.8, 0.7], summoner: [1.12, 1.1, 1.08] }[z.kind];
+        skin.setRGB(angry ? 1.25 : calm[0], angry ? 0.85 : calm[1], angry ? 0.7 : calm[2]).multiplyScalar(z.sinceHit < 0.05 ? 1.35 : 1);
       }
       if (z.kind === 'bloater' && z.burning === 0) {
         // Always greenish, to tell it from the others. Swells and glows a little faster the closer it gets to the player.
@@ -596,7 +623,7 @@ export class View {
         skin.setRGB(1.5, 0.62, 0.3).multiplyScalar(0.75 + 0.25 * Math.sin(this.time * 30 + z.id));
         this.flames.body(position.x, position.y, position.z, position.y * 2, z.id, 1);
       }
-      this.hordes[z.kind].add(matrix.compose(position, rotation, scale), skin, (this.time * z.speed) / STRIDE[z.kind] + z.id * 0.37, 0);
+      this.hordes[z.kind].add(matrix.compose(position, rotation, scale), skin, steps !== null ? steps / STRIDE[z.kind] : (this.time * z.speed) / STRIDE[z.kind] + z.id * 0.37, 0);
       scale.setScalar(1);
     }
     const { corpseSeconds, evaporateSeconds } = this.config;

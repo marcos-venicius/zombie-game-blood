@@ -118,6 +118,28 @@ pub struct Item {
     time_left: f64
 }
 
+/// What the boss is doing besides walking to the player.
+@derive(Copy, Eq, Show)
+pub enum Act {
+    Walk
+    /// The charger looks at where it will run to, runs, and recovers from hitting something.
+    Aim
+    Charge
+    Dizzy
+    /// The summoner calls its dead.
+    Call
+}
+
+pub fn Act.index(a: Act) -> u32 {
+    match a {
+        .Walk => 0
+        .Aim => 1
+        .Charge => 2
+        .Dizzy => 3
+        .Call => 4
+    }
+}
+
 @derive(Copy, Eq, Show)
 pub enum Status {
     Running
@@ -153,6 +175,11 @@ pub enum Event {
     Burst(Point)
     /// Life won back by the kills, and how much.
     Mended(Point, f64)
+    /// The charger started to aim, to run, and hit something. The summoner called.
+    Aimed(Point)
+    Charged(Point)
+    Crashed(Point)
+    Called(Point)
 }
 
 /// Match totals, carried from one phase to the next.
@@ -229,6 +256,16 @@ pub struct Sim {
     boss_hp: f64 = 0.0
     spit_in: f64 = SPIT_EVERY
     angry: bool = false
+    act: Act = .Walk
+    /// Seconds left of the act, how many it takes in all, and until the boss can do it again.
+    act_left: f64 = 0.0
+    act_seconds: f64 = 1.0
+    act_in: f64 = CALL_FIRST
+    /// Where the charger runs to, and whether this run already hit the player or still has another after it.
+    charge_x: f64 = 0.0
+    charge_z: f64 = 1.0
+    charge_hit: bool = false
+    charge_again: bool = false
     /// Seconds until the puddles can hurt again.
     acid_in: f64 = 0.0
     events: Vec<Event>
@@ -283,7 +320,7 @@ pub fn Sim.new(phase: u32, seed: u32, totals: Totals) -> Sim {
     if is_boss_phase(phase) {
         // Where the X would be: as far as the map goes.
         let at = s.map.goal
-        s.put(.Boss, at)
+        s.put(boss_kind(phase), at)
         s.boss_hp = s.zombies[s.zombies.len() - 1].hp
         s.events.push(.Roar(at))
     }
@@ -317,7 +354,7 @@ pub fn Sim.step(mut s: Sim, input: Input) {
         count_streak(mut s)
         attack_player(mut s)
         burst_bloaters(mut s)
-        spit(mut s)
+        act_as_boss(mut s)
         move_acid(mut s)
         keep_spawning(mut s)
         update_portals(mut s)
@@ -438,7 +475,7 @@ fn burn(mut s: Sim) {
     while i > 0 {
         i -= 1
         let z = s.zombies[i]
-        if z.kind == .Boss {
+        if z.kind.is_boss() {
             burn_boss(mut s, i)
             continue
         }
@@ -496,7 +533,7 @@ fn move_bullets(mut s: Sim) {
                 b.passed = [s.zombies[j].id, b.passed[0]]
             }
             let push = s.zombies[j].kind.spec().knockback
-            let amount = if b.heavy && s.zombies[j].kind == .Boss { b.damage * BOSS_ARMOR } else { b.damage }
+            let amount = if b.heavy && s.zombies[j].kind.is_boss() { b.damage * BOSS_ARMOR } else { b.damage }
             damage(mut s, j, amount, b.dx * push, b.dz * push, 1.5)
         }
         b.at = Point { x: b.at.x + b.dx * distance, z: b.at.z + b.dz * distance }
@@ -553,7 +590,7 @@ fn explode(mut s: Sim, at: Point) {
 }
 
 fn damage(mut s: Sim, i: u64, amount: f64, push_x: f64, push_z: f64, lift: f64) {
-    s.zombies[i].hp -= amount
+    s.zombies[i].hp -= if s.act == .Dizzy && s.zombies[i].kind.is_boss() { amount * DIZZY_HURT } else { amount }
     s.zombies[i].since_hit = 0.0
     s.zombies[i].body.vx += push_x
     s.zombies[i].body.vz += push_z
@@ -654,12 +691,27 @@ fn steer_horde(mut s: Sim) {
         let z = s.zombies[i]
         z.since_hit += STEP
         z.attack_in -= STEP
+        let busy = s.act != .Walk && z.kind.is_boss()
         let tx = player.x - z.body.x
         let tz = player.z - z.body.z
         let distance = length2(tx, tz).max(0.01)
         // Line of sight is checked in turns, a tenth of the horde per tick.
         if (s.tick + z.id) % 10 == 0 {
             z.sees_player = s.map.cast(z.body.at(), tx / distance, tz / distance, distance) >= distance
+        }
+        if busy {
+            // Runs along its line, or stands where it is.
+            let pace = if s.act == .Charge { CHARGE_SPEED } else { 0.0 }
+            z.body.vx = s.charge_x * pace
+            z.body.vz = s.charge_z * pace
+            if s.act != .Call {
+                tx = s.charge_x
+                tz = s.charge_z
+            }
+            let turn = tx.atan2(tz) - z.yaw
+            z.yaw += turn.sin().atan2(turn.cos()) * 0.2
+            s.zombies[i] = z
+            continue
         }
         if !z.sees_player {
             if s.field.next_point(s.map, s.map.cell_of(z.body.at())) is .Some(next) {
@@ -705,7 +757,7 @@ fn attack_player(mut s: Sim) {
     let player = s.player.body.at()
     for i in 0..s.zombies.len() {
         let z = s.zombies[i]
-        if z.attack_in > 0.0 { continue }
+        if z.attack_in > 0.0 || (s.act != .Walk && z.kind.is_boss()) { continue }
         if z.body.at().distance(player) > z.body.radius + PLAYER_RADIUS + 0.2 { continue }
         if z.kind == .Bloater {
             set_off(mut s, i)
@@ -742,18 +794,119 @@ fn hurt_player(mut s: Sim, amount: f64) {
 }
 
 pub fn Sim.boss(s: Sim) -> Option<Zombie> {
-    for z in s.zombies { if z.kind == .Boss { return .Some(z) } }
+    for z in s.zombies { if z.kind.is_boss() { return .Some(z) } }
     .None
 }
 
-/// The boss spits where the player is going, and only at who it sees: an obstacle in between is good cover.
-fn spit(mut s: Sim) {
+fn act_as_boss(mut s: Sim) {
     let .Some(boss) = s.boss() else { return }
     if !s.angry && boss.hp < s.boss_hp * ANGRY_BELOW {
         s.angry = true
         s.spit_in = s.spit_in.min(0.6)
+        s.act_in = s.act_in.min(0.6)
         s.events.push(.Roar(boss.body.at()))
     }
+    s.act_left = (s.act_left - STEP).max(0.0)
+    if s.act == .Walk { s.act_in = (s.act_in - STEP).max(0.0) }
+    match boss.kind {
+        .Charger => charge(mut s, boss)
+        .Summoner => call_the_dead(mut s, boss)
+        _ => spit(mut s, boss)
+    }
+}
+
+fn start(mut s: Sim, act: Act, seconds: f64) {
+    s.act = act
+    s.act_seconds = seconds
+    s.act_left = seconds
+}
+
+fn take_aim(mut s: Sim, boss: Zombie) {
+    start(mut s, .Aim, if s.angry { CHARGE_AIM_ANGRY } else { CHARGE_AIM })
+    s.events.push(.Aimed(boss.body.at()))
+}
+
+/// Charges only at who it sees. An obstacle behind the player is what stops it.
+fn charge(mut s: Sim, boss: Zombie) {
+    let at = boss.body.at()
+    let player = s.player.body.at()
+    let distance = at.distance(player).max(0.01)
+    match s.act {
+        .Aim => {
+            if s.act_left > CHARGE_LOCK || (s.charge_x == 0.0 && s.charge_z == 0.0) {
+                s.charge_x = (player.x - at.x) / distance
+                s.charge_z = (player.z - at.z) / distance
+            }
+            if s.act_left > 0.0 { return }
+            start(mut s, .Charge, CHARGE_SECONDS)
+            s.charge_hit = false
+            s.events.push(.Charged(at))
+        }
+        .Charge => {
+            trample(mut s, boss)
+            if !s.charge_hit && s.grace_left <= 0.0 && distance <= boss.body.radius + PLAYER_RADIUS + 0.35 {
+                s.charge_hit = true
+                lose_rhythm(mut s)
+                hurt_player(mut s, CHARGE_DAMAGE)
+                if s.status != .Running { return }
+            }
+            let gone = (at.x - boss.before.x) * s.charge_x + (at.z - boss.before.z) * s.charge_z
+            if gone < CHARGE_SPEED * STEP * 0.5 {
+                start(mut s, .Dizzy, DIZZY_SECONDS)
+                s.charge_again = false
+                s.events.push(.Crashed(at))
+                return
+            }
+            if s.act_left > 0.0 { return }
+            // Angry, it turns around and runs once more.
+            if s.angry && !s.charge_again {
+                s.charge_again = true
+                take_aim(mut s, boss)
+                return
+            }
+            s.charge_again = false
+            s.act = .Walk
+            s.act_in = if s.angry { CHARGE_EVERY_ANGRY } else { CHARGE_EVERY }
+        }
+        .Dizzy => if s.act_left == 0.0 {
+            s.act = .Walk
+            s.act_in = if s.angry { CHARGE_EVERY_ANGRY } else { CHARGE_EVERY }
+        }
+        _ => if s.act_in == 0.0 && boss.sees_player && distance >= CHARGE_NEAREST && distance <= CHARGE_FARTHEST { take_aim(mut s, boss) }
+    }
+}
+
+/// Throws aside whoever is in its way.
+fn trample(mut s: Sim, boss: Zombie) {
+    let i = s.zombies.len()
+    while i > 0 {
+        i -= 1
+        let z = s.zombies[i]
+        if z.kind.is_boss() || z.body.at().distance(boss.body.at()) > z.body.radius + boss.body.radius + 0.4 { continue }
+        let side_x = z.body.x - boss.body.x
+        let side_z = z.body.z - boss.body.z
+        let d = length2(side_x, side_z).max(0.01)
+        damage(mut s, i, CHARGE_TRAMPLE * s.level.hp_scale, s.charge_x * 6.0 + side_x / d * 6.0, s.charge_z * 6.0 + side_z / d * 6.0, 6.0)
+    }
+}
+
+fn call_the_dead(mut s: Sim, boss: Zombie) {
+    if s.act == .Walk {
+        if s.act_in > 0.0 { return }
+        start(mut s, .Call, CALL_SECONDS)
+        s.events.push(.Called(boss.body.at()))
+        return
+    }
+    s.charge_x = 0.0
+    s.charge_z = 0.0
+    if s.act_left > 0.0 { return }
+    s.act = .Walk
+    s.act_in = if s.angry { CALL_EVERY_ANGRY } else { CALL_EVERY }
+    for _ in 0..(if s.angry { CALL_PORTALS_ANGRY } else { CALL_PORTALS }) { open_portal(mut s, CALL_GROUP) }
+}
+
+/// Spits where the player is going, and only at who it sees: an obstacle in between is good cover.
+fn spit(mut s: Sim, boss: Zombie) {
     s.spit_in = (s.spit_in - STEP).max(0.0)
     let from = boss.body.at()
     let player = s.player.body
@@ -842,7 +995,7 @@ fn portal_places(map: GameMap) -> Vec<Portal> {
 }
 
 /// Opens one near the player, on the side where there are fewer zombies.
-fn open_portal(mut s: Sim) {
+fn open_portal(mut s: Sim, group: u32) {
     let player = s.player.body.at()
     // Which way the horde is, the near ones counting more.
     let horde_x = 0.0
@@ -874,7 +1027,7 @@ fn open_portal(mut s: Sim) {
         }
     }
     let .Some(found) = best else { return }
-    s.portals.push(Portal { group: portal_group(s.phase), ..found })
+    s.portals.push(Portal { group, ..found })
     s.events.push(.PortalOpened(found.at))
 }
 
@@ -885,7 +1038,7 @@ fn update_portals(mut s: Sim) {
         s.portal_in -= STEP * (1.0 + (PORTAL_HURRY - 1.0) * impatience)
         if s.portal_in <= 0.0 {
             s.portal_in = PORTAL_EVERY
-            for _ in 0..PORTALS_AT_ONCE { open_portal(mut s) }
+            for _ in 0..PORTALS_AT_ONCE { open_portal(mut s, portal_group(s.phase)) }
         }
     }
     for i in 0..s.portals.len() {
@@ -902,7 +1055,8 @@ fn update_portals(mut s: Sim) {
 
 /// A new zombie or, with the map full, the farthest of those left behind, as long as nobody sees it go.
 fn come_out(mut s: Sim, spot: Point) {
-    let limit = std.num.min(MAX_ALIVE, (s.level.target_alive.to_f64() * (1.0 + PORTAL_EXTRA)).to_u64())
+    let more = if s.boss_hp > 0.0 { CALL_ALIVE } else { (s.level.target_alive.to_f64() * PORTAL_EXTRA).to_u64() }
+    let limit = std.num.min(MAX_ALIVE, s.level.target_alive + more)
     if s.zombies.len() < limit {
         let kind = s.pick_kind()
         s.put(kind, spot)
@@ -914,7 +1068,7 @@ fn come_out(mut s: Sim, spot: Point) {
     for i in 0..s.zombies.len() {
         let z = s.zombies[i]
         let d = z.body.at().distance(player)
-        if d <= distance || z.burning > 0.0 || on_screen(s.camera, z.body.at()) { continue }
+        if d <= distance || z.burning > 0.0 || z.kind.is_boss() || on_screen(s.camera, z.body.at()) { continue }
         distance = d
         farthest = .Some(i)
     }
