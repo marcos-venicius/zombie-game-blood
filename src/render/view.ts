@@ -45,8 +45,11 @@ const LIGHTS = {
   night: { sky: 0x8fa9d6, ground: 0x4a5266, ambient: 1.7, sun: 0x9db8ec, sunPower: 0.9, outside: 0x11151c, exposure: 1.15 },
 };
 
+/** What flies out of a bloater, much darker than the light of the acid, and the mist left in the air. */
+const SPLATTER = { acid: 0x46560b, flesh: 0x2d0a07, mist: [0x6f7d2a, 0x566322, 0x3f4620] };
+
 /** Meters each kind covers in one walk cycle; a bit longer than the real stride, so quick zombies don't flutter. */
-const STRIDE: Record<ZombieKind, number> = { common: 5.2, runner: 3.4, tank: 7.5, boss: 9.5 };
+const STRIDE: Record<ZombieKind, number> = { common: 5.2, runner: 3.4, tank: 7.5, boss: 9.5, bloater: 4.6 };
 const SOLDIER_STRIDE = 3.6;
 const LAMP_LIGHTS = 2;
 /** Zombies farther than this from what the camera sees are skipped. Leaves room for their shadows. */
@@ -511,6 +514,14 @@ export class View {
           }
           this.particles.burst(e.kind === 'tank' ? 18 : 6, e.x, 1, e.z, e.burned ? PALETTE.fire : PALETTE.blood, { speed: 5, up: 4, size: 0.13, life: 0.5, gravity: 16 });
           break;
+        case 'burst':
+          this.splatter(e.x, e.z);
+          for (const size of [0.07, 0.12, 0.2]) {
+            this.particles.burst(22, e.x, 1, e.z, SPLATTER.acid, { speed: 10 - size * 20, up: 7, size, life: 0.9, gravity: 17 });
+            this.particles.burst(8, e.x, 1, e.z, SPLATTER.flesh, { speed: 9 - size * 20, up: 8, size, life: 1, gravity: 17 });
+          }
+          this.shake = Math.max(this.shake, 1.1 / (1 + (Math.hypot(e.x - this.focus.x, e.z - this.focus.z) / 10) ** 2));
+          break;
         case 'explosion':
           this.explode(e.x, e.z);
           this.particles.burst(40, e.x, 0.6, e.z, 0xffa04a, { speed: 13, up: 11, size: 0.13, life: 0.8, gravity: 18 });
@@ -574,11 +585,19 @@ export class View {
         const angry = !!state.boss && state.boss.hp < state.boss.maxHp / 2;
         skin.setRGB(angry ? 1.2 : 0.92, angry ? 0.85 : 1.15, angry ? 0.7 : 0.88).multiplyScalar(z.sinceHit < 0.05 ? 1.35 : 1);
       }
+      if (z.kind === 'bloater' && z.burning === 0) {
+        // Always greenish, to tell it from the others. Swells and glows a little faster the closer it gets to the player.
+        const near = Math.max(0, 1 - Math.hypot(z.x - state.player.x, z.z - state.player.z) / 9);
+        const beat = 0.5 + 0.5 * Math.sin(this.time * (3 + 9 * near) + z.id);
+        skin.setRGB(0.95, 1.18, 0.72).multiplyScalar((z.sinceHit < 0.07 ? 2.4 : 1) + (0.12 + 0.4 * near) * beat);
+        scale.set(1 + 0.05 * beat * near, 1, 1 + 0.05 * beat * near);
+      }
       if (z.burning > 0) {
         skin.setRGB(1.5, 0.62, 0.3).multiplyScalar(0.75 + 0.25 * Math.sin(this.time * 30 + z.id));
         this.flames.body(position.x, position.y, position.z, position.y * 2, z.id, 1);
       }
       this.hordes[z.kind].add(matrix.compose(position, rotation, scale), skin, (this.time * z.speed) / STRIDE[z.kind] + z.id * 0.37, 0);
+      scale.setScalar(1);
     }
     const { corpseSeconds, evaporateSeconds } = this.config;
     const evaporateAt = corpseSeconds - evaporateSeconds;
@@ -721,6 +740,21 @@ export class View {
       const reach = Math.sqrt(Math.random()) * radius * 0.62;
       this.scene.add(sprite);
       return { sprite, fire, x: Math.cos(angle) * reach, z: Math.sin(angle) * reach, size: radius * (0.7 + Math.random() * 0.4) };
+    });
+    this.blasts.push({ x, z, age: 0, puffs });
+  }
+
+  /** The mist of a bloater that burst, as wide as what it reaches. */
+  private splatter(x: number, z: number): void {
+    const radius = this.config.burstRadius;
+    const puffs = Array.from({ length: 9 }, (_, i) => {
+      const material = new THREE.SpriteMaterial({ map: this.puff, color: SPLATTER.mist[i % 3], transparent: true, depthWrite: false, rotation: Math.random() * 7 });
+      if (!this.night) material.color.multiplyScalar(1.5);
+      const sprite = new THREE.Sprite(material);
+      const angle = Math.random() * Math.PI * 2;
+      const reach = Math.sqrt(Math.random()) * radius * 0.7;
+      this.scene.add(sprite);
+      return { sprite, fire: false, x: Math.cos(angle) * reach, z: Math.sin(angle) * reach, size: radius * (0.6 + Math.random() * 0.5) };
     });
     this.blasts.push({ x, z, age: 0, puffs });
   }

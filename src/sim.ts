@@ -40,7 +40,7 @@ interface Exports {
   rank_settle(pr: number, phasesCleared: number, rankedKills: number, out: number, length: number): number;
 }
 
-export const KINDS = ['common', 'runner', 'tank', 'boss'] as const;
+export const KINDS = ['common', 'runner', 'tank', 'boss', 'bloater'] as const;
 export type ZombieKind = (typeof KINDS)[number];
 const STATUSES = ['running', 'cleared', 'dead'] as const;
 
@@ -144,6 +144,12 @@ export interface Spit extends Line {
   flight: number;
 }
 
+/** Acid on the ground. `seconds` is how long it lasts in all. */
+export interface Puddle extends Item {
+  radius: number;
+  seconds: number;
+}
+
 /** An opening in a building. `dx` and `dz` are the way it faces. */
 export interface Portal {
   x: number;
@@ -174,7 +180,8 @@ export type SimEvent =
   | { type: 'roar'; x: number; z: number }
   | { type: 'spat'; x: number; z: number }
   | { type: 'splash'; x: number; z: number }
-  | { type: 'portal'; x: number; z: number };
+  | { type: 'portal'; x: number; z: number }
+  | { type: 'burst'; x: number; z: number };
 
 export interface RankInfo {
   /** 0 to 29. */
@@ -227,12 +234,14 @@ export async function loadRules(wasm: BufferSource) {
     minigunShots: c[22],
     fuelCarried: c[23],
     acid: { radius: c[29], seconds: c[30] },
+    burstRadius: c[33],
     wall: { shortest: c[24], longest: c[25], seconds: c[26] },
     zombies: {
       common: { radius: c[13], height: c[14] },
       runner: { radius: c[15], height: c[16] },
       tank: { radius: c[17], height: c[18] },
       boss: { radius: c[27], height: c[28] },
+      bloater: { radius: c[31], height: c[32] },
     } satisfies Record<ZombieKind, { radius: number; height: number }>,
   };
 
@@ -332,7 +341,7 @@ export async function loadRules(wasm: BufferSource) {
         list<Wall>(e.game_walls, 5, (v, a) => ({ from: { x: v[a], z: v[a + 1] }, to: { x: v[a + 2], z: v[a + 3] }, timeLeft: v[a + 4] })),
       spits: () =>
         list<Spit>(e.game_spits, 6, (v, a) => ({ from: { x: v[a], z: v[a + 1] }, to: { x: v[a + 2], z: v[a + 3] }, timeLeft: v[a + 4], flight: v[a + 5] })),
-      puddles: () => list<Item>(e.game_puddles, 3, (v, a) => ({ x: v[a], z: v[a + 1], timeLeft: v[a + 2] })),
+      puddles: () => list<Puddle>(e.game_puddles, 5, (v, a) => ({ x: v[a], z: v[a + 1], timeLeft: v[a + 2], radius: v[a + 3], seconds: v[a + 4] })),
       portals: () =>
         list<Portal>(e.game_portals, 6, (v, a) => ({ x: v[a], z: v[a + 1], dx: v[a + 2], dz: v[a + 3], age: v[a + 4], timeLeft: v[a + 5] })),
       /** What happened since the last call. */
@@ -357,6 +366,7 @@ export async function loadRules(wasm: BufferSource) {
             case 15: return { type: 'spat', ...at };
             case 16: return { type: 'splash', ...at };
             case 17: return { type: 'portal', ...at };
+            case 18: return { type: 'burst', ...at };
             default: return { type: 'hurt' };
           }
         }),

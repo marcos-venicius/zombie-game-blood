@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Item, Spit } from '../sim';
+import type { Puddle, Spit } from '../sim';
 import { createPool, createPuddle, type Glow } from './glow';
 import type { Particles } from './particles';
 
@@ -42,7 +42,7 @@ interface Shot {
   mark: Glow;
 }
 
-/** What the boss spits: drops in the air, the place they will land on, and the puddles they leave. */
+/** What the boss spits: drops in the air and the place they will land on. And every puddle, its own or a bloater's. */
 export class Acid {
   readonly group = new THREE.Group();
   private readonly shots: Shot[] = [];
@@ -50,9 +50,9 @@ export class Acid {
   private readonly lump = lumpGeometry();
   private readonly halo = haloTexture();
 
-  constructor(private readonly config: { radius: number; seconds: number }, private readonly particles: Particles) {}
+  constructor(private readonly config: { radius: number }, private readonly particles: Particles) {}
 
-  draw(spits: Spit[], puddles: Item[], time: number, dt: number): void {
+  draw(spits: Spit[], puddles: Puddle[], time: number, dt: number): void {
     while (this.shots.length < spits.length) this.shots.push(this.makeShot());
     while (this.puddles.length < puddles.length) {
       const puddle = createPuddle(this.config.radius);
@@ -83,15 +83,15 @@ export class Acid {
       const puddle = puddles[i];
       mesh.visible = !!puddle;
       if (!puddle) return;
-      const age = this.config.seconds - puddle.timeLeft;
-      const size = 1.05 * (1 - 0.6 * Math.exp(-age * 14));
+      const age = puddle.seconds - puddle.timeLeft;
+      const size = ((1.05 * puddle.radius) / this.config.radius) * (1 - 0.6 * Math.exp(-age * 14));
       mesh.position.set(puddle.x, 0.055 + i * 0.001, puddle.z);
       mesh.material.uniforms.seed.value = Math.abs(puddle.x * 7 + puddle.z * 3) % 10;
       mesh.scale.set(size, 1, size);
       mesh.material.uniforms.strength.value = Math.min(1, puddle.timeLeft);
-      if (Math.random() > dt * 14) return;
+      if (Math.random() > dt * 14 * (puddle.radius / this.config.radius) ** 2) return;
       const angle = Math.random() * 7;
-      const reach = Math.sqrt(Math.random()) * this.config.radius * 0.8;
+      const reach = Math.sqrt(Math.random()) * puddle.radius * 0.8;
       this.particles.burst(1, puddle.x + Math.cos(angle) * reach, 0.1, puddle.z + Math.sin(angle) * reach, ACID, { speed: 0.4, up: 2, size: 0.1, life: 0.6, gravity: 3 });
     });
   }

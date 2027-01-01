@@ -78,6 +78,16 @@ pub struct Spit {
 pub struct Puddle {
     at: Point
     time_left: f64
+    radius: f64 = ACID_RADIUS
+    /// How long it lasts in all.
+    seconds: f64 = ACID_SECONDS
+}
+
+/// A bloater about to go off.
+@derive(Copy)
+pub struct Burst {
+    at: Point
+    time_left: f64 = BURST_DELAY
 }
 
 /// An opening in a building, which lets a few zombies out.
@@ -135,6 +145,7 @@ pub enum Event {
     Spat(Point)
     Splash(Point)
     PortalOpened(Point)
+    Burst(Point)
 }
 
 /// Match totals, carried from one phase to the next.
@@ -196,6 +207,7 @@ pub struct Sim {
     since_kill: f64 = 0.0
     spits: Vec<Spit>
     puddles: Vec<Puddle>
+    bursts: Vec<Burst>
     /// The boss's whole life, or 0 in the phases without one.
     boss_hp: f64 = 0.0
     spit_in: f64 = SPIT_EVERY
@@ -239,6 +251,7 @@ pub fn Sim.new(phase: u32, seed: u32, totals: Totals) -> Sim {
         portals: []
         spits: []
         puddles: []
+        bursts: []
         events: []
         totals
         camera: start
@@ -279,6 +292,7 @@ pub fn Sim.step(mut s: Sim, input: Input) {
     if s.status == .Running {
         count_streak(mut s)
         attack_player(mut s)
+        burst_bloaters(mut s)
         spit(mut s)
         move_acid(mut s)
         keep_spawning(mut s)
@@ -295,6 +309,7 @@ pub fn Sim.pick_kind(mut s: Sim) -> Kind {
     let roll = s.rng.next()
     if roll < s.level.tank_share { return .Tank }
     if roll < s.level.tank_share + s.level.runner_share { return .Runner }
+    if roll < s.level.tank_share + s.level.runner_share + s.level.bloater_share { return .Bloater }
     .Common
 }
 
@@ -496,7 +511,7 @@ fn damage(mut s: Sim, i: u64, amount: f64, push_x: f64, push_z: f64, lift: f64) 
     s.zombies[i].body.vz += push_z
     if s.zombies[i].hp > 0.0 { return }
     let points = s.zombies[i].kind.spec().points
-    kill(mut s, i, lift)
+    if s.zombies[i].kind == .Bloater { set_off(mut s, i) } else { kill(mut s, i, lift) }
     s.totals.kills += 1
     s.totals.streak += 1
     s.totals.streak_left = s.totals.streak_left.max(STREAK_SECONDS)
@@ -505,6 +520,48 @@ fn damage(mut s: Sim, i: u64, amount: f64, push_x: f64, push_z: f64, lift: f64) 
     s.phase_kills += 1
     s.since_kill = 0.0
     if s.totals.minigun == 0 { s.totals.fury = (s.totals.fury + 1.0).min(s.totals.fury_needed().to_f64()) }
+}
+
+/// A bloater leaves no body, only what it bursts into.
+fn set_off(mut s: Sim, i: u64) {
+    let z = s.zombies[i]
+    let _ = try s.zombies.swap_remove(i)
+    s.bursts.push(Burst { at: z.body.at() })
+    s.events.push(.Kill(z.body.at(), z.kind, z.burning > 0.0))
+}
+
+fn burst_bloaters(mut s: Sim) {
+    let i = s.bursts.len()
+    while i > 0 {
+        i -= 1
+        s.bursts[i].time_left -= STEP
+        let burst = s.bursts[i]
+        if burst.time_left > 0.0 { continue }
+        // The ones this sets off go to the end of the list and wait for their own turn.
+        let _ = try s.bursts.swap_remove(i)
+        splatter(mut s, burst.at)
+    }
+}
+
+fn splatter(mut s: Sim, at: Point) {
+    s.events.push(.Burst(at))
+    s.puddles.push(Puddle { at, time_left: BURST_PUDDLE_SECONDS, radius: BURST_PUDDLE, seconds: BURST_PUDDLE_SECONDS })
+    let j = s.zombies.len()
+    while j > 0 {
+        j -= 1
+        let z = s.zombies[j]
+        let dx = z.body.x - at.x
+        let dz = z.body.z - at.z
+        let d = length2(dx, dz).max(0.01)
+        if d > BURST_RADIUS + z.body.radius { continue }
+        let push = 7.0 / z.body.mass.sqrt()
+        damage(mut s, j, BURST_DAMAGE * s.level.hp_scale, dx / d * push, dz / d * push, 4.0)
+    }
+    if s.grace_left > 0.0 || at.distance(s.player.body.at()) > BURST_RADIUS { return }
+    lose_rhythm(mut s)
+    // The puddle under the feet starts to burn a moment later.
+    s.acid_in = ACID_EVERY
+    hurt_player(mut s, Kind.Bloater.spec().damage)
 }
 
 /// Turns a zombie into a loose body, which falls towards where it was pushed.
@@ -597,6 +654,10 @@ fn attack_player(mut s: Sim) {
         let z = s.zombies[i]
         if z.attack_in > 0.0 { continue }
         if z.body.at().distance(player) > z.body.radius + PLAYER_RADIUS + 0.2 { continue }
+        if z.kind == .Bloater {
+            set_off(mut s, i)
+            return
+        }
         s.zombies[i].attack_in = ATTACK_INTERVAL
         lose_rhythm(mut s)
         hurt_player(mut s, z.kind.spec().damage)
@@ -682,7 +743,7 @@ fn move_acid(mut s: Sim) {
     s.acid_in = (s.acid_in - STEP).max(0.0)
     if s.status != .Running || s.acid_in > 0.0 { return }
     for p in s.puddles {
-        if p.at.distance(player) > ACID_RADIUS { continue }
+        if p.at.distance(player) > p.radius { continue }
         s.acid_in = ACID_EVERY
         hurt_player(mut s, ACID_DAMAGE)
         return
@@ -925,6 +986,7 @@ fn clear_phase(mut s: Sim) {
     s.status = .Cleared
     s.spits.clear()
     s.puddles.clear()
+    s.bursts.clear()
     s.totals.hp = (s.totals.hp + HEAL_PER_PHASE).min(PLAYER_HP)
     // The rest of the horde drops too, without giving points.
     while s.zombies.len() > 0 { kill(mut s, s.zombies.len() - 1, 2.0) }

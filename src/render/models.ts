@@ -67,7 +67,7 @@ export interface Assets {
   facade: THREE.Texture;
 }
 
-const WALK_FRAMES: Record<ZombieKind, number> = { common: 48, runner: 20, tank: 40, boss: 48 };
+const WALK_FRAMES: Record<ZombieKind, number> = { common: 48, runner: 20, tank: 40, boss: 48, bloater: 40 };
 const TEXTURE_WIDTH = 1024;
 
 type Gltf = Awaited<ReturnType<GLTFLoader['loadAsync']>>;

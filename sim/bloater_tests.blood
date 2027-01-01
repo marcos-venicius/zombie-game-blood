@@ -1,0 +1,97 @@
+namespace zombie.bloater_tests
+
+/// A match where nothing gets in the way, not even the obstacles.
+fn quiet(phase: u32) -> zombie.Sim {
+    let s = zombie.Sim.new(phase, 3, zombie.Totals {})
+    s.level.target_alive = 0
+    s.zombies.clear()
+    for cell in mut s.map.cells { cell = 0 }
+    s
+}
+
+fn still() -> zombie.Input { zombie.Input { aim: zombie.Point { x: 0.0, z: 0.0 } } }
+
+fn run(mut s: zombie.Sim, seconds: f64) {
+    for _ in 0..(seconds / zombie.STEP).round().to_u64() { s.step(still()) }
+}
+
+/// Puts a zombie this far ahead of the player and to the side.
+fn place(mut s: zombie.Sim, kind: zombie.Kind, aside: f64, ahead: f64) {
+    assert s.spawn(kind)
+    let i = s.zombies.len() - 1
+    s.zombies[i].body.x = s.player.body.x + aside
+    s.zombies[i].body.z = s.player.body.z - ahead
+}
+
+/// Kills the first zombie at once.
+fn strike(mut s: zombie.Sim) {
+    s.zombies[0].hp = 1.0
+    s.bullets.push(zombie.Bullet { at: zombie.Point { x: s.zombies[0].body.x, z: s.zombies[0].body.z + 1.0 }, dx: 0.0, dz: -1.0 })
+    s.step(still())
+}
+
+test "a bloater that dies kills the common ones around it, in any phase, and leaves acid" {
+    for phase in [4u32, 14u32, 41u32] {
+        let s = quiet(phase)
+        place(mut s, .Bloater, 0.0, 12.0)
+        place(mut s, .Common, 2.0, 12.0)
+        place(mut s, .Runner, -2.0, 12.0)
+        place(mut s, .Common, 7.0, 12.0)
+        strike(mut s)
+        assert s.zombies.len() == 3 && s.corpses.len() == 0
+        run(mut s, zombie.BURST_DELAY + 0.05)
+        assert s.zombies.len() == 1 && s.totals.kills == 3
+        assert s.totals.score == 60
+        assert s.puddles.len() == 1 && s.puddles[0].radius == zombie.BURST_PUDDLE
+        assert s.totals.hp == zombie.PLAYER_HP
+        s.zombies.clear()
+        run(mut s, zombie.BURST_PUDDLE_SECONDS)
+        assert s.puddles.len() == 0
+    }
+}
+
+test "one sets off the next" {
+    let s = quiet(8)
+    for i in 0..5u64 { place(mut s, .Bloater, i.to_f64() * 2.5, 14.0) }
+    strike(mut s)
+    assert s.zombies.len() == 4
+    run(mut s, zombie.BURST_DELAY + 0.03)
+    assert s.zombies.len() < 4 && s.zombies.len() > 0
+    run(mut s, zombie.BURST_DELAY * 5.0)
+    assert s.zombies.len() == 0 && s.totals.kills == 5
+}
+
+test "one that reaches the player bursts on them, for no points" {
+    let s = quiet(4)
+    s.totals.streak = 30
+    s.totals.streak_left = 9.0
+    place(mut s, .Bloater, 0.0, 1.0)
+    s.step(still())
+    assert s.zombies.len() == 0 && s.totals.hp == zombie.PLAYER_HP
+    run(mut s, zombie.BURST_DELAY + 0.03)
+    assert s.totals.hp == zombie.PLAYER_HP - zombie.Kind.Bloater.spec().damage
+    assert s.totals.score == 0 && s.totals.kills == 0 && s.totals.multiplier() == 2
+    // Standing in what it left goes on hurting.
+    run(mut s, 1.0)
+    assert s.totals.hp < zombie.PLAYER_HP - zombie.Kind.Bloater.spec().damage
+}
+
+test "shot from close by, it hurts who shot it" {
+    let near = quiet(4)
+    place(mut near, .Bloater, 0.0, 2.5)
+    strike(mut near)
+    run(mut near, 0.3)
+    assert near.totals.hp < zombie.PLAYER_HP
+    let far = quiet(4)
+    place(mut far, .Bloater, 0.0, zombie.BURST_RADIUS + 1.0)
+    strike(mut far)
+    run(mut far, 0.3)
+    assert far.totals.hp == zombie.PLAYER_HP
+}
+
+test "they come from the fourth phase on, and not with the boss" {
+    for phase in 1..40u32 {
+        let share = zombie.difficulty(phase).bloater_share
+        if phase < zombie.BLOATER_FIRST_PHASE || zombie.is_boss_phase(phase) { assert share == 0.0 } else { assert share >= 0.03 && share <= 0.07 }
+    }
+}

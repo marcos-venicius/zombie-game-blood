@@ -48,6 +48,8 @@ const SOUNDS = {
   common: { files: ['groan1', 'groan2'], gain: 0.34, voices: 4, gap: 0.2 },
   runner: { files: ['runner'], gain: 0.24, voices: 2, gap: 0.6 },
   tank: { files: ['tank'], gain: 0.55, voices: 2, gap: 1.2 },
+  bloater: { files: ['gurgle'], gain: 0.5, voices: 2, gap: 0.8 },
+  burst: { files: ['burst'], gain: 0.9, voices: 4, gap: 0.06 },
   boss: { files: ['tank'], gain: 0.8, voices: 1, gap: 2 },
 } satisfies Record<string, { files: string[]; gain: number; voices: number; gap: number }>;
 type Name = keyof typeof SOUNDS;
@@ -250,6 +252,9 @@ export class Sound {
       else if (e.type === 'roar' || e.type === 'spat' || e.type === 'splash') this.play(e.type, this.from(player, e, e.type === 'roar' ? 60 : 24));
       // Heard from afar, to know which side they come from.
       else if (e.type === 'portal') this.play('portal', this.from(player, e, 60));
+      else if (e.type === 'burst') this.play('burst', this.from(player, e, 28), 0.9 + Math.random() * 0.2);
+      // It falls in pieces, and the burst already sounds like it.
+      else if (e.type === 'kill' && e.kind === 'bloater') continue;
       else if (e.type === 'kill') this.play('fall', this.from(player, e), e.kind === 'tank' ? 0.6 : 1);
       else if (e.type === 'explosion') this.play('explosion', this.from(player, e, 40));
       else if (e.type === 'shot') this.play(e.heavy ? 'heavy' : 'shot');

@@ -54,6 +54,9 @@ A cada cinco fases não há X: há um **chefão**, e só se passa matando ele.
   A cada uma que você pega na partida, a próxima pede mais 15 mortes.
 - **Sequência:** matar sem parar multiplica os pontos: x2 com 10 mortes seguidas, x3 com 25 e x4 com 50. Ela acaba com 3 segundos
   sem matar, e cada golpe levado derruba um nível. Vale para os pontos e o recorde, não para o ranking.
+- **Inchado:** aparece a partir da fase 4, lento e esverdeado. Explode um instante depois de morrer ou de encostar em você, num raio de
+  3 metros: mata os zumbis comuns em volta, machuca você se estiver perto e deixa uma poça de ácido por 4 segundos. Um pode detonar
+  o outro. Matar de longe, no meio da horda, rende pontos por todos.
 - **Portais:** de tempos em tempos, dois rombos se abrem nas paredes dos prédios, de preferência do lado oposto ao da horda, e saem
   zumbis deles mesmo com a fase cheia. Ficar sem matar ninguém faz os próximos abrirem bem mais rápido. Na luta do chefão não há portais.
 - **Chefão:** a última fase de cada nível (5, 10, 15...) não tem zona para segurar. O chefão bate como os outros zumbis,
