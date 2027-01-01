@@ -7,7 +7,7 @@ import { loadAssets } from './render/models';
 import { View } from './render/view';
 import { Sound } from './sound';
 import { loadRules, takenCards, type Line, type Progress, type Point, type Sim, type State } from './sim';
-import { loadSave, writeSave, type SavedMatch } from './storage';
+import { loadSave, refreshSave, writeSave, type SavedMatch } from './storage';
 import { Hud, onCue, Screens, showCrash, type Settings } from './ui';
 import wasmUrl from './zombie.wasm?url';
 
@@ -65,9 +65,7 @@ let interrupted: number | null = null;
 if (save.pending && save.pending.hp <= 0) {
   const result = rules.settle(save.pr, save.pending.phasesCleared, save.pending.rankedKills);
   interrupted = result.delta;
-  save.pr = result.newPr;
-  save.pending = null;
-  writeSave(save);
+  writeSave(save, { pr: result.newPr, pending: null });
 }
 if (save.pending) continueMatch(save.pending);
 else newMatch();
@@ -159,27 +157,28 @@ function playMatchMusic(): void {
 function keepPending(): void {
   const totals = { ...progress(earned()), phasesCleared: state.phasesCleared };
   // Between phases, the match goes on from the next one.
-  save.pending =
+  const pending =
     state.status === 'cleared'
       ? { ...totals, phase: state.phase + 1, seed: nextSeed, phaseKills: 0, choosing: true }
       : { ...totals, phase: state.phase, seed, choosing };
   unsaved = 0;
-  writeSave(save);
+  writeSave(save, { pending });
 }
 
 function setSetting<Which extends keyof Settings>(which: Which, value: Settings[Which]): void {
-  Object.assign(save, { [which]: value });
+  writeSave(save, { [which]: value });
   sound.setVolume(save.volume);
   sound.setMusic(save.music);
   sound.setSpeech(save.speech);
-  writeSave(save);
 }
 
 function showMenu(): void {
   mode = 'menu';
   hud.show(false);
   sound.playMusic('menu');
-  Screens.menu(save, rules.rank(save.pr), interrupted, { play, resume: start, quit: endMatch }, setSetting);
+  const ended = save.pending && rules.settle(save.pr, save.pending.phasesCleared, save.pending.rankedKills);
+  const worth = ended && { delta: ended.delta, rank: rules.rank(ended.newPr) };
+  Screens.menu(save, rules.rank(save.pr), worth, interrupted, { play, resume: start, quit: endMatch }, setSetting);
   interrupted = null;
 }
 
@@ -219,15 +218,17 @@ function resume(): void {
 }
 
 function endMatch(): void {
+  refreshSave(save);
   const before = save.pr;
   const final = earned();
   const result = rules.settle(save.pr, final.phasesCleared, final.rankedKills);
   const record = final.score > save.bestScore;
-  save.pr = result.newPr;
-  save.bestScore = Math.max(save.bestScore, final.score);
-  save.bestPhase = Math.max(save.bestPhase, state.phase);
-  save.pending = null;
-  writeSave(save);
+  writeSave(save, {
+    pr: result.newPr,
+    bestScore: Math.max(save.bestScore, final.score),
+    bestPhase: Math.max(save.bestPhase, state.phase),
+    pending: null,
+  });
   mode = 'over';
   hud.show(false);
   sound.setPaused(false);

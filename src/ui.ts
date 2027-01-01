@@ -544,7 +544,8 @@ export const Screens = {
     $('ceremony').hidden = true;
   },
 
-  menu(save: Save, rank: RankInfo, interrupted: number | null, actions: { play: () => void; resume: () => void; quit: () => void }, setSetting: SetSetting): void {
+  /** `worth` is what ending the saved match now would do to the rank. */
+  menu(save: Save, rank: RankInfo, worth: { delta: number; rank: RankInfo } | null, interrupted: number | null, actions: { play: () => void; resume: () => void; quit: () => void }, setSetting: SetSetting): void {
     const { entryCost } = rank;
     const match = save.pending;
     const { play, resume, quit } = actions;
@@ -556,7 +557,8 @@ export const Screens = {
       ${
         match
           ? `<nav><button class="primary" id="resume">Continuar fase ${match.phase}</button><button id="quit">Encerrar partida</button></nav>
-      <p>Partida salva: <b>${number.format(match.score)}</b> pontos e <b>${Math.ceil(match.hp)}</b> de vida. Encerrar conta para o ranking.</p>`
+      <p>Partida salva: <b>${number.format(match.score)}</b> pontos e <b>${Math.ceil(match.hp)}</b> de vida.</p>
+      ${worth ? `<p class="note">Falta contar no ranking: encerrar agora ${worth.delta < 0 ? 'custa' : 'dá'} <b>${number.format(Math.abs(worth.delta))} PR</b> e ${worth.rank.level === rank.level ? 'mantém você em' : 'leva você para'} <b>${labelOf(worth.rank)}</b>.</p>` : ''}`
           : '<nav><button class="primary" id="play">Jogar</button></nav>'
       }
       <p>${entryCost ? `Cada partida no ${nameOf(rank)} custa ${entryCost} PR.` : 'No Bronze, as partidas não custam PR.'}

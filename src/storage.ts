@@ -53,13 +53,16 @@ const readMatch = (raw: any): SavedMatch => ({
   choosing: raw.choosing === true,
 });
 
-export function loadSave(): Save {
-  let raw: any = null;
+function stored(): unknown {
   try {
-    raw = JSON.parse(localStorage.getItem(KEY) ?? 'null');
+    return JSON.parse(localStorage.getItem(KEY) ?? 'null');
   } catch {
     // Storage blocked or corrupted: start from zero.
+    return null;
   }
+}
+
+export function loadSave(raw: any = stored()): Save {
   return {
     pr: count(raw?.pr, 3000),
     bestScore: count(raw?.bestScore, Number.MAX_SAFE_INTEGER),
@@ -71,7 +74,16 @@ export function loadSave(): Save {
   };
 }
 
-export function writeSave(save: Save): void {
+/** Brings what another tab saved since. Without it, this one would write its old rank over the new one. */
+export function refreshSave(save: Save): void {
+  const raw = stored();
+  if (raw) Object.assign(save, loadSave(raw));
+}
+
+/** Writes only these changes, and keeps the rest as it is stored. */
+export function writeSave(save: Save, changes: Partial<Save>): void {
+  refreshSave(save);
+  Object.assign(save, changes);
   try {
     localStorage.setItem(KEY, JSON.stringify(save));
   } catch {
