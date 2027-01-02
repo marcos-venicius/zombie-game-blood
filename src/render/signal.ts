@@ -76,10 +76,10 @@ export class Signal {
 
   constructor(private readonly bomb: { delay: number; radius: number }, private readonly puff: THREE.Texture, private readonly particles: Particles, model: THREE.Object3D) {
     // The fire at the tip: a small white heart inside a red light.
-    const heart = new THREE.Sprite(new THREE.SpriteMaterial({ map: puff, color: 0xffd9c0, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+    const heart = new THREE.Sprite(new THREE.SpriteMaterial({ map: puff, color: 0xffd9c0, blending: THREE.AdditiveBlending, fog: false, transparent: true, depthWrite: false }));
     heart.position.y = 0.36;
     heart.scale.setScalar(0.42);
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: puff, color: RED, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: puff, color: RED, blending: THREE.AdditiveBlending, fog: false, transparent: true, depthWrite: false }));
     halo.position.y = 0.3;
     halo.scale.setScalar(1.5);
     this.stick.add(model, heart, halo);

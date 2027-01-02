@@ -57,7 +57,8 @@ O X é o ponto de resgate, mas hoje nada acontece ali quando o jogador vence. S�
 - [x] **Etapa 1, jogável:** escolha no menu, câmera, mouse, rifle na tela, notebook da bomba e parede de fogo por largura.
 - [x] Passos dos zumbis no espaço, tiros próprios, ajuda na mira e modelos próprios de braços e armas.
 - [x] Prédios, barreiras e postes em relevo, e a corrida com a arma abaixada.
-- [ ] **Etapa 2, visual:** céu de dia e de noite, neblina ao longe, lanterna que não estoura de perto, e os braços ao usar o kit e ao jogar o sinalizador.
+- [x] Céu de dia e de noite, com climas que variam por fase e neblina.
+- [ ] **Etapa 2, visual:** lanterna que não estoura de perto, e os braços ao usar o kit e ao jogar o sinalizador.
 - [ ] **Etapa 3, acabamento:** de que lado veio o dano, chefões vistos de perto, morte em primeira pessoa e desempenho.
 
 ## Versão para celular

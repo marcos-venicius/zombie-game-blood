@@ -5,6 +5,16 @@ export const glowTime = { value: 0 };
 /** 1 by day, 0 at night, for what shines with the light around it. */
 export const glowDay = { value: 1 };
 
+/** How much the fog hides in each meter. 0 from above. */
+export const haze = { value: 0 };
+/** Makes a shader with the alpha already in the color fade in the fog, which is drawn by what is behind it. It needs `haze` as a uniform. */
+export const hazed = (shader: string) => `uniform float haze;
+${shader.replace('void main()', 'void paint()')}
+void main() {
+  paint();
+  gl_FragColor *= exp(-haze * 0.9 / gl_FragCoord.w);
+}`;
+
 const NOISE = /* glsl */ `
 uniform float time;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -233,8 +243,8 @@ void main() {
 function material(fragmentShader: string, uniforms: Record<string, THREE.IUniform>): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     vertexShader: 'varying vec2 vAt; void main() { vAt = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader,
-    uniforms: { time: glowTime, strength: { value: 1 }, ...uniforms },
+    fragmentShader: hazed(fragmentShader),
+    uniforms: { haze, time: glowTime, strength: { value: 1 }, ...uniforms },
     transparent: true,
     depthWrite: false,
     // The alpha is how much it hides the ground. The rest adds light, so it shows both by day and at night.

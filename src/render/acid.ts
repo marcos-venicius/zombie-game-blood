@@ -98,7 +98,7 @@ export class Acid {
 
   private makeShot(): Shot {
     const drop = new THREE.Mesh(this.lump, new THREE.MeshPhongMaterial({ color: 0x8fa526, emissive: 0x39480a, specular: 0xf4ffd8, shininess: 70, transparent: true, opacity: 0.93 }));
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.halo, color: ACID, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.6, depthWrite: false }));
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.halo, color: ACID, blending: THREE.AdditiveBlending, fog: false, transparent: true, opacity: 0.6, depthWrite: false }));
     halo.scale.setScalar(2.4);
     drop.add(halo);
     drop.castShadow = true;

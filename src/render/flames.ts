@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { haze, hazed } from './glow';
 import type { Wall } from '../sim';
 
 const MAX = 1400;
@@ -101,8 +102,8 @@ export class Flames {
     this.geometry.setAttribute('kind', this.kind.setUsage(THREE.DynamicDrawUsage));
     const material = new THREE.ShaderMaterial({
       vertexShader: VERTEX,
-      fragmentShader: FRAGMENT,
-      uniforms: { time: this.time, close: this.close },
+      fragmentShader: hazed(FRAGMENT),
+      uniforms: { haze, time: this.time, close: this.close },
       transparent: true,
       depthWrite: false,
       blending: THREE.CustomBlending,

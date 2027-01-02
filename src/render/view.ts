@@ -14,6 +14,7 @@ import { Graves } from './graves';
 import { Hands } from './hands';
 import { Portals } from './portals';
 import { dispose, type Surface } from './scenery';
+import { Sky } from './sky';
 import { Signal, throwPose } from './signal';
 import { createSpray } from './spray';
 import { StreetBuilder } from './street';
@@ -73,6 +74,9 @@ const LIGHTS = {
   day: { sky: 0xdfe7ee, ground: 0x8d8271, ambient: 1.75, sun: 0xfff0d6, sunPower: 2.9, outside: 0x55524c, exposure: 1.25 },
   night: { sky: 0x8fa9d6, ground: 0x4a5266, ambient: 1.7, sun: 0x9db8ec, sunPower: 0.9, outside: 0x11151c, exposure: 1.15 },
 };
+
+/** Where the light comes from in the view from above, in meters. */
+const SUN = new THREE.Vector3(-14, 34, -12);
 
 /** What flies when the charger runs or hits something, and out of a dead summoner. */
 const DUST = 0x8d8272;
@@ -164,14 +168,17 @@ export class View {
   readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(50, 1, 1, 160);
-  private readonly sun = new THREE.DirectionalLight();
-  private readonly sky = new THREE.HemisphereLight();
+  readonly sun = new THREE.DirectionalLight();
+  readonly sky = new THREE.HemisphereLight();
   /** Only lit at night: the soldier's flashlight, the flare on the X or over the boss, and the nearest street lamps. */
   private readonly torch = new THREE.SpotLight(0xfff0d0, 110, 26, 0.5, 0.6, 1.6);
   private readonly flare = new THREE.PointLight(0xff3b22, 90, 16);
   private readonly lampLights = Array.from({ length: LAMP_LIGHTS }, () => new THREE.PointLight(0xffb45e, 130, 19));
   private lamps: THREE.Vector3[] = [];
   private night = false;
+  private readonly heavens = new Sky();
+  /** Where the sun or the moon is, from what the camera looks at. */
+  private readonly sunAway = new THREE.Vector3();
   private readonly street: StreetBuilder;
   private readonly cemetery: CemeteryBuilder;
   private scenery: SceneName = 'street';
@@ -266,10 +273,10 @@ export class View {
     this.scene.background = new THREE.Color();
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
-    Object.assign(this.sun.shadow.camera, { left: -34, right: 34, top: 30, bottom: -30, near: 1, far: 90 });
+    Object.assign(this.sun.shadow.camera, { left: -34, right: 34, top: 30, bottom: -30, near: 1, far: 125 });
     this.sun.shadow.bias = -0.001;
     this.sun.shadow.normalBias = 0.04;
-    this.scene.add(this.sky, this.sun, this.sun.target, this.torch, this.torch.target, this.flare, ...this.lampLights, assets.soldier.root, this.particles.mesh, this.flash, this.blaze, this.flames.mesh, this.acid.group, this.portals.group, this.graves.group, this.bossMoves.group, this.signal.group, this.bomb, this.sketchMesh, this.arena);
+    this.scene.add(this.sky, this.sun, this.sun.target, this.torch, this.torch.target, this.flare, ...this.lampLights, assets.soldier.root, this.particles.mesh, this.flash, this.blaze, this.flames.mesh, this.acid.group, this.portals.group, this.graves.group, this.bossMoves.group, this.signal.group, this.bomb, this.sketchMesh, this.heavens.group, this.arena);
 
     const capacity = config.maxAlive + config.maxCorpses;
     for (const kind of KINDS) {
@@ -281,7 +288,7 @@ export class View {
     const sheet = new THREE.PlaneGeometry(1, 1).rotateX(Math.PI / 2).translate(0, 0, 0.5);
     this.trails = new THREE.InstancedMesh(
       mergeGeometries([sheet, sheet.clone().rotateZ(Math.PI / 2)]),
-      new THREE.MeshBasicMaterial({ map: trailTexture(), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ map: trailTexture(), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false }),
       MAX_BULLETS,
     );
     this.trails.frustumCulled = false;
@@ -331,7 +338,7 @@ export class View {
   }
 
   /** Builds the arena of a new phase. */
-  load(sim: Sim, state: State, eyes: boolean): void {
+  load(sim: Sim, state: State, eyes: boolean, seed: number): void {
     this.scene.remove(this.arena);
     dispose(this.arena);
     this.scenery = sim.scene;
@@ -358,6 +365,9 @@ export class View {
     this.arena = group;
     this.lamps = lamps;
     this.surfaces = surfaces;
+    const low = this.heavens.load(this.scene, eyes, this.night, seed, this.scenery === 'street', lamps, this);
+    if (low) this.sunAway.copy(low).multiplyScalar(60);
+    else this.sunAway.copy(SUN);
     this.graves.reset(graves, mounds ?? null);
     this.scene.add(this.arena);
     // Too low, and the paint right under it would burn white.
@@ -439,6 +449,7 @@ export class View {
     const fuel = sim.fuel();
     this.drawItems(this.fuelItem, fuel ? [fuel] : [], createFuelModel);
     glowTime.value = this.time;
+    this.heavens.draw(this.time);
     this.flames.begin(this.time, !!this.look);
     this.drawWalls(sim, fireDt);
     this.drawSketch(sceneDt);
@@ -468,7 +479,7 @@ export class View {
     this.frustum.setFromProjectionMatrix(matrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
     this.drawHorde(sim, state, alpha, sceneDt);
     this.flames.end();
-    this.sun.position.set(this.focus.x - 14, 34, this.focus.z - 12);
+    this.sun.position.copy(this.focus).add(this.sunAway);
     this.sun.target.position.copy(this.focus);
 
     if (this.night) {
@@ -881,7 +892,7 @@ export class View {
     const walls = sim.walls();
     while (this.scorches.length < walls.length) {
       const layer = (color: number, width: number, opacity: number, blending: THREE.Blending, y: number) => {
-        const material = new THREE.MeshBasicMaterial({ color, map: this.puff, transparent: true, opacity, depthWrite: false, blending });
+        const material = new THREE.MeshBasicMaterial({ color, map: this.puff, transparent: true, opacity, depthWrite: false, blending, fog: blending === THREE.NormalBlending });
         const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, 1).rotateX(-Math.PI / 2), material);
         mesh.position.y = y;
         return mesh;
@@ -964,6 +975,7 @@ export class View {
         map: this.puff,
         color: fire ? (i % 3 ? 0xff7a22 : 0xffc66b) : 0x37322d,
         blending: fire ? THREE.AdditiveBlending : THREE.NormalBlending,
+        fog: !fire,
         transparent: true,
         depthWrite: false,
         rotation: Math.random() * 7,

@@ -127,7 +127,7 @@ function enterPhase(phase: number): void {
 function showPhase(): void {
   state = sim.state();
   beforeBoss = state.boss && progress(state);
-  view.load(sim, state, sight === 'eyes');
+  view.load(sim, state, sight === 'eyes', seed);
   hud.eyes = sight === 'eyes';
   accumulator = 0;
   drawing = fire = called = null;

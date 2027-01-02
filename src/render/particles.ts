@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { glowDay } from './glow';
+import { glowDay, haze, hazed } from './glow';
 
 const MAX = 700;
 
@@ -152,8 +152,8 @@ export class Particles {
     geometry.instanceCount = MAX;
     const material = new THREE.ShaderMaterial({
       vertexShader: VERTEX,
-      fragmentShader: FRAGMENT,
-      uniforms: { day: glowDay },
+      fragmentShader: hazed(FRAGMENT),
+      uniforms: { haze, day: glowDay },
       transparent: true,
       depthWrite: false,
       blending: THREE.CustomBlending,
