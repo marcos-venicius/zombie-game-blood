@@ -135,7 +135,7 @@ Para mudar a versão do Blood, troque `BLOOD_VERSION` e `BLOOD_SHA256` nesse arq
   `near1`, `near2`, `near3` e `nearheavy` são os tiros em primeira pessoa, e `tread` e `crunch`, os passos dos zumbis na rua e na terra.
   Cada tiro soa conforme o que acerta: `flesh`, `metal` ou `concrete`, três de cada.
   `menu.mp3`, `match.mp3` e `boss.mp3` são as músicas. As falas do soldado ficam na subpasta `fala/`, e a lista `LINES` diz
-  quando cada uma toca. As dos chefões ficam em `chefao/`. O jogador pode desligá-las em **Falas**, no menu e na pausa.
+  quando cada uma toca. Os arquivos têm a voz limpa: o som de comunicador é feito na hora, em `src/radio.ts`. As dos chefões ficam em `chefao/`. O jogador pode desligá-las em **Falas**, no menu e na pausa.
   Ali também se escolhe se a câmera de cima fica presa ao soldado, que é o padrão, ou dá a ele algum espaço para andar.
 - `src/ui.ts` e `src/style.css`: HUD, menus, a contagem de PR do fim da partida e a tela de subir de nível, que fica aberta até o jogador fechar. `share.ts`: a imagem dela para compartilhar.
   Os emblemas dos ranks, a arte do menu, as miniaturas dos cenários e a chapa de metal ficam em `src/assets/ui/`, e os cursores do mouse em

@@ -1,6 +1,7 @@
 import { isBoss, type BossKind, type Config, type Point, type Sim, type SimEvent, type State, type Zombie, type ZombieKind } from './sim';
 import { isNight } from './phase';
 import { BOMB_DROP, LANDING } from './render/signal';
+import { KEY, createRadio, transmit } from './radio';
 import type { Surface } from './render/scenery';
 
 /** To change a sound, replace its file in src/assets/sounds. */
@@ -151,7 +152,8 @@ interface Spot {
 
 /** A line with its place in time. Until `start` comes, it can still be left out. */
 interface Speech {
-  source: AudioBufferSourceNode;
+  /** The voice, and the noise of the radio under it. */
+  sources: AudioScheduledSourceNode[];
   level: GainNode;
   rank: number;
   start: number;
@@ -237,6 +239,8 @@ export class Sound {
   private speeches: Speech[] = [];
   /** Apart from the match, so a pause or the notebook doesn't swallow half a line. */
   private readonly mouth = this.context.createGain();
+  /** What the soldier says goes through it. The bosses don't need one. */
+  private readonly radio = createRadio(this.context);
   private readonly said: Partial<Record<Line, { at: number; file: string }>> = {};
   private hp = Infinity;
   /** In a fight, and has already spoken of the boss. */
@@ -252,6 +256,7 @@ export class Sound {
     for (const name of Object.keys(SOUNDS) as Name[]) this.voices[name] = { playing: 0, last: -9 };
     this.rest.connect(this.world).connect(this.master);
     this.mouth.connect(this.master);
+    this.radio.output.connect(this.mouth);
     this.muffle.type = 'lowpass';
     this.muffle.frequency.value = OPEN;
     this.musicBus.connect(this.muffle).connect(this.calm).connect(this.restOfMusic).connect(this.limiter);
@@ -495,11 +500,11 @@ export class Sound {
     if (last && now - last.at < gap) return;
     const fresh = files.filter((file) => files.length === 1 || file !== last?.file);
     const file = fresh[Math.floor(Math.random() * fresh.length)];
-    if (this.speak(`fala/${file}`, rank, wait, SPEECH_GAIN)) this.said[line] = { at: now, file };
+    if (this.speak(`fala/${file}`, rank, wait, SPEECH_GAIN, true)) this.said[line] = { at: now, file };
   }
 
   /** Says it as soon as whoever is speaking ends. False when it will not be said. */
-  private speak(name: string, rank: number, wait: number, gain: number): boolean {
+  private speak(name: string, rank: number, wait: number, gain: number, byRadio = false): boolean {
     const buffer = this.buffers.get(name);
     if (!this.speech || this.context.state !== 'running' || !buffer) return false;
     const now = this.context.currentTime;
@@ -512,14 +517,18 @@ export class Sound {
     source.buffer = buffer;
     const level = this.context.createGain();
     level.gain.value = gain;
-    source.connect(level).connect(this.mouth);
-    const speech = { source, level, rank, start, end: start + buffer.duration };
+    source.connect(level).connect(byRadio ? this.radio.input : this.mouth);
+    const speech: Speech = { sources: [source], level, rank, start, end: start + buffer.duration };
+    if (byRadio) {
+      speech.end += KEY.before + KEY.after;
+      speech.sources.push(transmit(this.context, start, speech.end, this.mouth));
+    }
     this.speeches.push(speech);
-    source.onended = () => {
+    speech.sources[speech.sources.length - 1].addEventListener('ended', () => {
       level.disconnect();
       this.speeches = this.speeches.filter((other) => other !== speech);
-    };
-    source.start(start);
+    });
+    source.start(byRadio ? start + KEY.before : start);
     return true;
   }
 
@@ -528,7 +537,7 @@ export class Sound {
     const now = this.context.currentTime;
     for (const speech of this.speeches.filter(which)) {
       speech.level.gain.setTargetAtTime(0, now, 0.04);
-      speech.source.stop(now + (speech.start > now ? 0 : 0.2));
+      for (const source of speech.sources) source.stop(now + (speech.start > now ? 0 : 0.2));
     }
     this.speeches = this.speeches.filter((speech) => !which(speech));
   }
