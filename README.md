@@ -136,7 +136,7 @@ Para mudar a versão do Blood, troque `BLOOD_VERSION` e `BLOOD_SHA256` nesse arq
   Cada tiro soa conforme o que acerta: `flesh`, `metal` ou `concrete`, três de cada.
   `menu.mp3`, `match.mp3` e `boss.mp3` são as músicas. As falas do soldado ficam na subpasta `fala/`, e a lista `LINES` diz
   quando cada uma toca. As dos chefões ficam em `chefao/`. O jogador pode desligá-las em **Falas**, no menu e na pausa.
-- `src/ui.ts` e `src/style.css`: HUD, menus, a contagem de PR do fim da partida e a animação de subir de nível.
+- `src/ui.ts` e `src/style.css`: HUD, menus, a contagem de PR do fim da partida e a tela de subir de nível, que fica aberta até o jogador fechar. `share.ts`: a imagem dela para compartilhar.
   Os emblemas dos ranks, a arte do menu, as miniaturas dos cenários e a chapa de metal ficam em `src/assets/ui/`, e os cursores do mouse em
   `src/assets/cursors/`. Um cursor maior que 32 px some perto das bordas da janela no Chrome.
 - `src/input.ts`: teclado e mouse, que a primeira pessoa prende na página. `notebook.ts`: o notebook da bomba.

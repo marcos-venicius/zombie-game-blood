@@ -1,5 +1,6 @@
 import type { BossKind, Card, CardName, Config, Item, Point, RankInfo, Settlement, State } from './sim';
 import type { Cue } from './sound';
+import { draw as drawCard } from './share';
 import type { Place, Save, Sight } from './storage';
 
 const EMBLEMS = import.meta.glob<string>('./assets/ui/*.webp', { eager: true, query: '?url', import: 'default' });
@@ -372,7 +373,7 @@ let screenId = 0;
 
 function show(kind: string, html: string, actions: Record<string, () => void>): void {
   screenId++;
-  $('ceremony').hidden = true;
+  closeCeremony();
   const screen = $('screen');
   screen.className = kind;
   screen.innerHTML = `<div class="sheet">${html}</div>`;
@@ -393,7 +394,7 @@ window.addEventListener('keydown', (e) => {
   const way = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.code];
   // To the sides, the arrows belong to the volume controls.
   if ($('screen').hidden || !way || (e.target instanceof HTMLInputElement && e.code !== 'ArrowDown' && e.code !== 'ArrowUp')) return;
-  const buttons = [...document.querySelectorAll<HTMLButtonElement>('#screen button')];
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>($('ceremony').hidden ? '#screen button' : '#ceremony button')];
   const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
   buttons[at < 0 ? 0 : (at + way + buttons.length) % buttons.length]?.focus();
   cue('tick', 0.8, 0.4);
@@ -476,9 +477,71 @@ class Sequence {
   }
 }
 
-/** The emblem slams in over everything: longer and louder for a new rank than for a new tier. */
-async function celebrate(sequence: Sequence, rank: RankInfo, newRank: boolean): Promise<void> {
+function closeCeremony(): void {
+  $('ceremony').hidden = true;
+  $('screen').inert = false;
+}
+
+const canShare = (file: File) => !!navigator.canShare?.({ files: [file] });
+
+function download(file: File): void {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = file.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
+
+/** Buttons to take the achievement out of the game as a picture. Each browser gets only the ones that work in it. */
+async function offerPicture(box: HTMLElement, title: string, rank: RankInfo, state: State): Promise<void> {
+  const note = (text: string) => void (box.querySelector('p')!.textContent = text);
+  let file: File;
+  try {
+    // Drawn beforehand, because browsers only share or copy right after the click.
+    const picture = await drawCard({
+      title,
+      name: labelOf(rank),
+      emblem: emblemOf(rank),
+      color: RANKS[rank.rank].color,
+      pips: [rank.tier, TIERS],
+      facts: [
+        ['Pontos', number.format(state.score)],
+        ['Fase', number.format(state.phase)],
+        ['Zumbis', number.format(state.kills)],
+      ],
+    });
+    file = new File([picture], `zombie-game-${labelOf(rank).toLowerCase().replace(' ', '-')}.png`, { type: 'image/png' });
+  } catch (error) {
+    console.warn('The picture to share could not be drawn', error);
+    return note('Não deu para criar a imagem para compartilhar.');
+  }
+  const ways: [string, boolean, () => Promise<string> | string][] = [
+    ['Compartilhar', canShare(file), async () => (await navigator.share({ files: [file], title: 'Zombie Game' }), '')],
+    ['Copiar imagem', 'ClipboardItem' in window && !!navigator.clipboard?.write, async () => (await navigator.clipboard.write([new ClipboardItem({ 'image/png': file })]), 'Imagem copiada. Agora é só colar.')],
+    ['Baixar imagem', true, () => (download(file), 'Imagem baixada.')],
+  ];
+  for (const [name, works, act] of ways) {
+    if (!works) continue;
+    const button = document.createElement('button');
+    button.textContent = name;
+    button.addEventListener('pointerenter', () => cue('tick', 0.8, 0.4));
+    button.addEventListener('click', async () => {
+      cue('click');
+      try {
+        note(await act());
+      } catch (error) {
+        // Giving up on sharing is not a failure.
+        if ((error as Error).name !== 'AbortError') note('O navegador não deixou. Tente baixar a imagem.');
+      }
+    });
+    box.querySelector('nav')!.append(button);
+  }
+}
+
+/** The emblem slams in over everything, louder for a new rank than for a new tier, and stays until the player closes it. */
+async function celebrate(rank: RankInfo, newRank: boolean, state: State): Promise<void> {
   const el = $('ceremony');
+  const title = newRank ? 'Novo rank' : 'Subiu de nível';
   el.className = newRank ? 'new-rank' : '';
   el.style.setProperty('--rank', RANKS[rank.rank].color);
   el.innerHTML = `
@@ -486,15 +549,24 @@ async function celebrate(sequence: Sequence, rank: RankInfo, newRank: boolean): 
     <div class="shock"></div>
     ${Array.from({ length: 26 }, (_, i) => `<i class="ember" style="--a:${(i * 137.5) % 360}deg;--d:${200 + ((i * 53) % 260)}px;--s:${3 + (i % 4) * 2}px"></i>`).join('')}
     <img src="${emblemOf(rank)}" alt="">
-    <div class="words"><small>${newRank ? 'Novo rank' : 'Subiu de nível'}</small><strong>${labelOf(rank)}</strong>
-    <div class="pips">${Array.from({ length: TIERS }, (_, i) => `<i class="${i < rank.tier ? 'done' : ''}"></i>`).join('')}</div></div>`;
+    <div class="words"><small>${title}</small><strong>${labelOf(rank)}</strong>
+    <div class="pips">${Array.from({ length: TIERS }, (_, i) => `<i class="${i < rank.tier ? 'done' : ''}"></i>`).join('')}</div></div>
+    <div class="share"><nav></nav><p role="status"></p></div>
+    <button class="close" aria-label="Fechar"><svg viewBox="0 0 24 24"><path d="M4 7l3-3 5 5 5-5 3 3-5 5 5 5-3 3-5-5-5 5-3-3 5-5z" /></svg></button>`;
   el.hidden = false;
+  // What is behind can't be reached with the keyboard meanwhile.
+  $('screen').inert = true;
   cue(newRank ? 'rankup' : 'levelup');
-  await sequence.run(newRank ? 3000 : 1700);
-  if (!sequence.alive) return;
+  void offerPicture(el.querySelector('.share')!, title, rank, state);
+  const close = el.querySelector<HTMLButtonElement>('.close')!;
+  close.addEventListener('pointerenter', () => cue('tick', 0.8, 0.4));
+  close.focus({ preventScroll: true });
+  await new Promise((closed) => close.addEventListener('click', closed, { once: true }));
+  cue('click');
   el.classList.add('leaving');
-  await sequence.run(250);
-  if (sequence.alive) el.hidden = true;
+  await new Promise((gone) => setTimeout(gone, 250));
+  closeCeremony();
+  $('screen').querySelector<HTMLButtonElement>('button.primary')?.focus();
 }
 
 export interface MatchEnd {
@@ -507,13 +579,12 @@ export interface MatchEnd {
 }
 
 /** Counts the PR in: first the cost of the match drains, then the gains fill the bar, stopping at each new level. */
-async function playResult({ before, result, rankOf }: MatchEnd): Promise<void> {
+async function playResult({ state, before, result, rankOf }: MatchEnd): Promise<void> {
   const sequence = new Sequence();
   const skip = (e: Event) => {
     if (!(e.target as Element).closest?.('button')) sequence.skip();
   };
   $('screen').addEventListener('pointerdown', skip);
-  $('ceremony').onpointerdown = () => sequence.skip();
 
   const from = rankOf(before);
   const to = rankOf(result.newPr);
@@ -567,7 +638,7 @@ async function playResult({ before, result, rankOf }: MatchEnd): Promise<void> {
     const rank = draw(pr);
     if (rank.level > best) {
       replay($('rank'), 'flash');
-      await celebrate(sequence, rank, rank.rank > rankOf(best * PR_PER_TIER).rank);
+      await celebrate(rank, rank.rank > rankOf(best * PR_PER_TIER).rank, state);
       best = rank.level;
     }
   }
@@ -599,7 +670,7 @@ export const Screens = {
   hide(): void {
     screenId++;
     $('screen').hidden = true;
-    $('ceremony').hidden = true;
+    closeCeremony();
   },
 
   /** `worth` is what ending the saved match now would do to the rank. */

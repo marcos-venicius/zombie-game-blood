@@ -27,6 +27,8 @@ const SOUNDS = {
   explosion: { files: ['explosion'], gain: 1, voices: 3, gap: 0.1 },
   flare: { files: ['flare'], gain: 0.6, voices: 1, gap: 0.3 },
   smoke: { files: ['smoke'], gain: 0.5, voices: 1, gap: 0.3 },
+  // Passes over the place while the bomb falls, and goes away after the blast.
+  plane: { files: ['plane'], gain: 0.9, voices: 2, gap: 0.5 },
   whistle: { files: ['whistle'], gain: 0.22, voices: 2, gap: 0.1 },
   step: { files: ['step1', 'step2', 'step3'], gain: 0.16, voices: 3, gap: 0.1 },
   stomp: { files: ['stomp'], gain: 0.5, voices: 3, gap: 0.2 },
@@ -71,8 +73,8 @@ type Name = keyof typeof SOUNDS;
 export type Cue = 'tick' | 'click' | 'levelup' | 'rankup' | 'leveldown';
 
 /**
- * What the soldier says, one line at a time. A more important line cuts the one being said, the others are left out.
- * `wait` is how many seconds after the event they speak, `gap` the shortest time between two lines of the same kind.
+ * What the soldier says. Nobody is ever cut: a line waits for the one being said, and is left out if by then it would
+ * be old news. A more important line goes ahead of those that did not start. `wait` is how many seconds after the event they speak, `gap` the shortest time between two lines of the same kind.
  */
 const LINES = {
   strike: { files: ['strike1', 'strike2'], rank: 1, wait: 1, gap: 20 },
@@ -90,8 +92,13 @@ const SPEECH_GAIN = 1;
 /** What each boss says, in files named like charger-angry. `wait` lets the roar or the fall be heard first. */
 const BOSS_LINES = { appear: 1, angry: 0.7, dead: 0.5 };
 const BOSS_GAIN = 1.15;
-/** Seconds between the end of a boss's line and the soldier's answer. */
-const ANSWER = 0.3;
+/** The boss goes ahead of anything the soldier has to say. */
+const BOSS_RANK = 6;
+/** Seconds of silence between two lines. */
+const BREATH = 0.3;
+/** How long after its moment a line still makes sense. From this rank on it is always said. */
+const PATIENCE = 1.5;
+const ALWAYS = 4;
 /** One blast that takes this many down deserves a comment. */
 const STRIKE = 5;
 
@@ -138,6 +145,15 @@ interface Spot {
   pan: number;
   gain: number;
   way?: { x: number; z: number };
+}
+
+/** A line with its place in time. Until `start` comes, it can still be left out. */
+interface Speech {
+  source: AudioBufferSourceNode;
+  level: GainNode;
+  rank: number;
+  start: number;
+  end: number;
 }
 
 /** Repeats a recording by overlapping copies of it, so there is no gap or click where it starts over. */
@@ -212,11 +228,12 @@ export class Sound {
   /** Seconds since the flare was thrown. Before the throw, it has no age. */
   private bombAge = Infinity;
   private status: State['status'] = 'running';
-  private speaking: { line: Line; source: AudioBufferSourceNode } | null = null;
+  /** The line being said and the ones after it. */
+  private speeches: Speech[] = [];
+  /** Apart from the match, so a pause or the notebook doesn't swallow half a line. */
+  private readonly mouth = this.context.createGain();
   private readonly said: Partial<Record<Line, { at: number; file: string }>> = {};
   private hp = Infinity;
-  /** The boss speaks over anyone. `until` is when it ends, so the soldier waits. */
-  private bossSpeech: { source: AudioBufferSourceNode; until: number } | null = null;
   /** In a fight, and has already spoken of the boss. */
   private fighting = false;
 
@@ -229,6 +246,7 @@ export class Sound {
     this.master.connect(this.limiter).connect(this.context.destination);
     for (const name of Object.keys(SOUNDS) as Name[]) this.voices[name] = { playing: 0, last: -9 };
     this.world.connect(this.master);
+    this.mouth.connect(this.master);
     this.muffle.type = 'lowpass';
     this.muffle.frequency.value = OPEN;
     this.musicBus.connect(this.muffle).connect(this.calm).connect(this.limiter);
@@ -256,15 +274,16 @@ export class Sound {
   /** Turned off, whoever is speaking stops in the middle of a line. */
   setSpeech(on: boolean): void {
     this.speech = on;
-    if (on) return;
-    this.speaking?.source.stop();
-    this.bossSpeech?.source.stop();
+    if (!on) this.hush(() => true);
   }
 
   /** Chooses the music. The one playing fades away. */
   playMusic(track: Track): void {
     this.track = track;
-    if (track === 'menu') this.calm.gain.setTargetAtTime(1, this.context.currentTime, 0.5);
+    if (track === 'menu') {
+      this.calm.gain.setTargetAtTime(1, this.context.currentTime, 0.5);
+      this.hush((speech) => speech.start > this.context.currentTime);
+    }
     this.keepLooping();
   }
 
@@ -315,7 +334,10 @@ export class Sound {
       const age = delay - bomb.timeLeft;
       const before = this.bombAge > age ? -1 : this.bombAge;
       const reached = (moment: number) => before < moment && age >= moment;
-      if (reached(0)) this.play('flare');
+      if (reached(0)) {
+        this.play('flare');
+        this.play('plane');
+      }
       if (reached(LANDING)) this.play('smoke', this.from(player, bomb, 30));
       if (reached(delay - BOMB_DROP)) this.play('whistle', this.from(player, bomb, 40), 1, BOMB_DROP);
       this.bombAge = age;
@@ -425,7 +447,7 @@ export class Sound {
     // Killing the boss ends the phase, and already has its own line.
     if (state.status === 'cleared' && this.status !== 'cleared' && !bossDown) this.say('won');
     // The dead don't finish what they were saying.
-    if (state.status === 'dead') this.speaking?.source.stop();
+    if (state.status === 'dead' && this.status !== 'dead') this.hush((speech) => speech.rank < BOSS_RANK);
     if (boss && state.status === 'running' && has('roar') && boss.hp < boss.maxHp / 2) this.bossSays(boss.kind, 'angry');
     if (state.status === 'running') {
       // Not on the roar: a saved match roars while still in the menu, and an angry boss roars again.
@@ -445,57 +467,55 @@ export class Sound {
     if (state.status !== 'running' || !boss) this.fighting = false;
   }
 
-  /** False when it can't be heard yet. Cuts the soldier, who answers afterwards. */
+  /** False when it can't be heard yet. */
   private bossSays(kind: BossKind, line: keyof typeof BOSS_LINES): boolean {
-    const buffer = this.buffers.get(`chefao/${kind}-${line}`);
+    return this.speak(`chefao/${kind}-${line}`, BOSS_RANK, BOSS_LINES[line], BOSS_GAIN);
+  }
+
+  /** Leaves the line out when one of its kind was just said or there is no good moment for it. */
+  private say(line: Line): void {
+    const { files, rank, wait, gap } = LINES[line];
+    const now = this.context.currentTime;
+    const last = this.said[line];
+    if (last && now - last.at < gap) return;
+    const fresh = files.filter((file) => files.length === 1 || file !== last?.file);
+    const file = fresh[Math.floor(Math.random() * fresh.length)];
+    if (this.speak(`fala/${file}`, rank, wait, SPEECH_GAIN)) this.said[line] = { at: now, file };
+  }
+
+  /** Says it as soon as whoever is speaking ends. False when it will not be said. */
+  private speak(name: string, rank: number, wait: number, gain: number): boolean {
+    const buffer = this.buffers.get(name);
     if (!this.speech || this.context.state !== 'running' || !buffer) return false;
-    this.speaking?.source.stop();
-    this.bossSpeech?.source.stop();
+    const now = this.context.currentTime;
+    const waiting = (speech: Speech) => speech.start > now && speech.rank < rank;
+    const free = Math.max(0, ...this.speeches.filter((speech) => !waiting(speech)).map(({ end }) => end + BREATH));
+    const start = Math.max(now + wait, free);
+    if (rank < ALWAYS && start > now + wait + PATIENCE) return false;
+    this.hush(waiting);
     const source = this.context.createBufferSource();
     source.buffer = buffer;
     const level = this.context.createGain();
-    level.gain.value = BOSS_GAIN;
-    source.connect(level).connect(this.world);
-    const start = this.context.currentTime + BOSS_LINES[line];
-    const speech = { source, until: start + buffer.duration };
-    this.bossSpeech = speech;
+    level.gain.value = gain;
+    source.connect(level).connect(this.mouth);
+    const speech = { source, level, rank, start, end: start + buffer.duration };
+    this.speeches.push(speech);
     source.onended = () => {
       level.disconnect();
-      if (this.bossSpeech === speech) this.bossSpeech = null;
+      this.speeches = this.speeches.filter((other) => other !== speech);
     };
     source.start(start);
     return true;
   }
 
-  /** False when the line was left out. */
-  private say(line: Line): boolean {
-    const { files, rank, wait, gap } = LINES[line];
+  /** Silences some of the lines. The one being said fades, because a voice that stops at once sounds like a defect. */
+  private hush(which: (speech: Speech) => boolean): void {
     const now = this.context.currentTime;
-    const last = this.said[line];
-    if (!this.speech || this.context.state !== 'running' || (last && now - last.at < gap)) return false;
-    if (this.speaking && LINES[this.speaking.line].rank >= rank) return false;
-    // While the boss speaks, only an answer to it is worth waiting for.
-    const quiet = this.bossSpeech ? this.bossSpeech.until + ANSWER : 0;
-    if (now < quiet && line !== 'boss' && line !== 'bossdown') return false;
-    const fresh = files.filter((file) => files.length === 1 || file !== last?.file);
-    const file = fresh[Math.floor(Math.random() * fresh.length)];
-    const buffer = this.buffers.get(`fala/${file}`);
-    if (!buffer) return false;
-    this.speaking?.source.stop();
-    this.said[line] = { at: now, file };
-    const source = this.context.createBufferSource();
-    source.buffer = buffer;
-    const level = this.context.createGain();
-    level.gain.value = SPEECH_GAIN;
-    source.connect(level).connect(this.world);
-    const speaking = { line, source };
-    this.speaking = speaking;
-    source.onended = () => {
-      level.disconnect();
-      if (this.speaking === speaking) this.speaking = null;
-    };
-    source.start(Math.max(now + wait, quiet));
-    return true;
+    for (const speech of this.speeches.filter(which)) {
+      speech.level.gain.setTargetAtTime(0, now, 0.04);
+      speech.source.stop(now + (speech.start > now ? 0 : 0.2));
+    }
+    this.speeches = this.speeches.filter((speech) => !which(speech));
   }
 
   /** Side and loudness of something at `at`, heard by the player. */

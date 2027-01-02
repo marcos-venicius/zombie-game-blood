@@ -288,6 +288,12 @@ input[type='range']:focus-visible, input[type='checkbox']:focus-visible { outlin
 .words strong { display: block; font: 400 clamp(56px, 9vh, 96px)/1 var(--stencil); color: var(--rank); text-shadow: 0 0 34px var(--rank); }
 .words .pips { justify-content: center; margin-top: 12px; }
 .words .pips i { width: 44px; height: 14px; }
+.share { position: relative; margin-top: 20px; animation: enter 0.4s 0.7s backwards; }
+.share nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; min-height: 48px; }
+.share button { min-width: 0; }
+.share p { min-height: 1.4em; margin: 8px 0 0; }
+#ceremony .close { position: absolute; top: 24px; right: 24px; min-width: 0; width: 60px; height: 60px; padding: 14px; animation: fade 0.3s 0.7s backwards; }
+.close svg { display: block; fill: currentColor; }
 .rays { position: absolute; left: 50%; top: 42%; width: 170vmax; height: 170vmax; margin: -85vmax; background: repeating-conic-gradient(var(--rank) 0 5deg, transparent 5deg 18deg); mask: radial-gradient(circle, #000, transparent 46%); opacity: 0.1; animation: turn 40s linear infinite; }
 .new-rank .rays { opacity: 0.24; }
 .shock { position: absolute; left: 50%; top: 42%; width: 40vh; height: 40vh; margin: -20vh; border: 6px solid var(--rank); border-radius: 50%; animation: shock 0.8s 0.36s ease-out both; }
@@ -314,11 +320,11 @@ input[type='range']:focus-visible, input[type='checkbox']:focus-visible { outlin
 
 /* Everything grows on large screens, so it keeps its size next to the game. */
 @media (min-width: 1700px) and (min-height: 900px) {
-  .plate, .sheet, .pointer > *, #banner span, #pops b, #hint, #boss { zoom: 1.35; }
+  .plate, .sheet, .share, .close, .pointer > *, #banner span, #pops b, #hint, #boss { zoom: 1.35; }
   .title .sheet { zoom: 1.15; }
 }
 @media (min-width: 2400px) and (min-height: 1250px) {
-  .plate, .sheet, .pointer > *, #banner span, #pops b, #hint, #boss { zoom: 1.8; }
+  .plate, .sheet, .share, .close, .pointer > *, #banner span, #pops b, #hint, #boss { zoom: 1.8; }
   .title .sheet { zoom: 1.5; }
 }
 @media (max-height: 860px) {
