@@ -261,6 +261,7 @@ dt, dd { margin: 0; }
 kbd { display: inline-block; margin-right: 4px; padding: 1px 9px; font: inherit; font-size: 16px; font-weight: 700; color: var(--ink); background: rgb(255 255 255 / 0.09); border-bottom: 2px solid rgb(0 0 0 / 0.6); }
 .volumes { display: grid; gap: 6px; }
 .volumes label { display: grid; grid-template-columns: 70px 220px; align-items: center; }
+.volumes .wide, .title .volumes .wide { grid-template-columns: auto 1fr; gap: 10px; }
 input[type='range'] { appearance: none; height: 22px; margin: 0; background: linear-gradient(var(--line), var(--line)) center / 100% 5px no-repeat; }
 input[type='range']::-webkit-slider-thumb { appearance: none; width: 11px; height: 22px; background: var(--ember); }
 input[type='range']::-moz-range-thumb { width: 11px; height: 22px; border: 0; border-radius: 0; background: var(--ember); }

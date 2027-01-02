@@ -42,7 +42,8 @@ export class Batch {
     this.items.push({ matrix: matrix.clone(), tint: new THREE.Color(tint) });
   }
 
-  addTo(group: THREE.Group, castShadow: boolean): void {
+  addTo(group: THREE.Group, castShadow: boolean): THREE.InstancedMesh[] {
+    const meshes: THREE.InstancedMesh[] = [];
     // One mesh per square of the map, so the squares off the screen are skipped.
     const squares = new Map<string, typeof this.items>();
     for (const item of this.items) {
@@ -61,7 +62,9 @@ export class Batch {
       mesh.castShadow = castShadow;
       mesh.receiveShadow = true;
       group.add(mesh);
+      meshes.push(mesh);
     }
+    return meshes;
   }
 }
 

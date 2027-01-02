@@ -33,6 +33,8 @@ export interface Save {
   turning: number;
   /** Whether the soldier talks. */
   speech: boolean;
+  /** From above, whether the camera is attached to the soldier, instead of giving them room to move. */
+  cameraAttached: boolean;
   /** Still here on load means the page was closed mid-match. With no health left, the match is only waiting to be settled. */
   pending: SavedMatch | null;
 }
@@ -93,6 +95,7 @@ export function loadSave(raw: any = stored()): Save {
     music: level(raw?.music, 0.7),
     turning: level(raw?.turning, 0.4),
     speech: raw?.speech !== false,
+    cameraAttached: raw?.cameraAttached !== false,
     pending: raw?.pending ? readMatch(raw.pending) : null,
   };
 }

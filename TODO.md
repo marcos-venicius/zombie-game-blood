@@ -44,12 +44,20 @@ combina com a de hoje (realista, de dia e de noite), e cada cenário também var
   Antes de construir, aprovar uma imagem de como fica.
 - [x] Escolha do cenário no menu, com a opção aleatória.
 
+## Resgate no X
+
+O X é o ponto de resgate, mas hoje nada acontece ali quando o jogador vence. Só começar quando for pedido.
+
+- [ ] Depois que o soldado vence e os zumbis morrem, um helicóptero vem buscá-lo, e ele sobe por uma corda.
+- [ ] Enquanto o helicóptero vai embora, a imagem escurece aos poucos, até terminar.
+- [ ] Decidir antes: se aparece em toda fase vencida, quanto dura, se dá para pular, e como fica em primeira pessoa.
+
 ## Primeira pessoa
 
 - [x] **Etapa 1, jogável:** escolha no menu, câmera, mouse, rifle na tela, notebook da bomba e parede de fogo por largura.
 - [x] Passos dos zumbis no espaço, tiros próprios, ajuda na mira e modelos próprios de braços e armas.
-- [ ] **Etapa 2, visual:** céu de dia e de noite, neblina ao longe, laterais dos prédios nos cantos da rua, lanterna que não
-  estoura de perto, e os braços ao usar o kit e ao jogar o sinalizador.
+- [x] Prédios, barreiras e postes em relevo, e a corrida com a arma abaixada.
+- [ ] **Etapa 2, visual:** céu de dia e de noite, neblina ao longe, lanterna que não estoura de perto, e os braços ao usar o kit e ao jogar o sinalizador.
 - [ ] **Etapa 3, acabamento:** de que lado veio o dano, chefões vistos de perto, morte em primeira pessoa e desempenho.
 
 ## Versão para celular

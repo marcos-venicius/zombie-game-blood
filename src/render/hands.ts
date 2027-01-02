@@ -34,6 +34,13 @@ const BARRELS_END = 0.05;
 /** From the middle of the weapon to the end of the barrel, and to where the empty cases jump out. */
 const MUZZLE = { rifle: new THREE.Vector3(0, 0.041, -0.43), minigun: new THREE.Vector3(0, 0.03, -0.45) };
 const PORT = { rifle: new THREE.Vector3(0.03, 0.045, 0.03), minigun: new THREE.Vector3(0.09, -0.02, 0.15) };
+/** How the weapon is carried in a run: across the chest, with the barrel down and to the left. The other one is too heavy for that. */
+const CARRY = {
+  rifle: { at: [-0.015, -0.05, 0.03], turn: [-0.3, 0.72, 0.28] },
+  minigun: { at: [-0.02, -0.05, 0.03], turn: [-0.2, 0.26, 0.1] },
+} satisfies Record<string, Pose>;
+/** Seconds after a shot in which the weapon stays up. */
+const READY = 0.7;
 const RECOIL = { rifle: 0.035, minigun: 0.018 };
 const CASES = 14;
 const SMOKES = 8;
@@ -139,7 +146,10 @@ export class Hands {
   private spin = 0;
   /** From 0 to 1, out of the way. */
   private lowered = 0;
+  /** From 0 to 1, moving, and carrying the weapon as in a run. */
   private stride = 0;
+  private carried = 0;
+  private sinceShot = READY;
   private swayX = 0;
   private swayY = 0;
   private breath = 0;
@@ -226,12 +236,14 @@ export class Hands {
   }
 
   reset(): void {
-    this.kick = this.burst = this.lowered = this.swayX = this.swayY = 0;
+    this.kick = this.burst = this.lowered = this.swayX = this.swayY = this.stride = this.carried = 0;
+    this.sinceShot = READY;
   }
 
   shoot(heavy: boolean): void {
     this.kick = Math.min(0.08, this.kick + (heavy ? RECOIL.minigun : RECOIL.rifle));
     this.burst = 1;
+    this.sinceShot = 0;
     if (heavy) this.spin = 9;
     this.flash.material.rotation = Math.random() * 7;
     this.spread = 0.75 + Math.random() * 0.5;
@@ -271,8 +283,8 @@ export class Hands {
     }
   }
 
-  /** `walked` goes up by one with each two steps, `turned` is how far the eyes turned in this frame, and `away` is when the hands have something else to do. */
-  draw(heavy: boolean, walked: number, moving: boolean, turned: { x: number; y: number }, away: boolean, dt: number): void {
+  /** `pace` goes up by one each time a foot touches the ground, `turned` is how far the eyes turned in this frame, and `away` is when the hands have something else to do. */
+  draw(heavy: boolean, pace: number, moving: boolean, turned: { x: number; y: number }, away: boolean, dt: number): void {
     this.rifle.visible = !heavy;
     this.minigun.visible = heavy;
     this.barrels.rotation.z += this.spin * Math.PI * 2 * dt;
@@ -281,6 +293,10 @@ export class Hands {
     const toward = (now: number, goal: number, speed: number) => now + (goal - now) * (1 - Math.exp(-dt * speed));
     this.lowered = toward(this.lowered, away ? 1 : 0, 11);
     this.stride = toward(this.stride, moving ? 1 : 0, 9);
+    this.sinceShot += dt;
+    // Up at once to shoot, and down again without hurry.
+    const carry = moving && this.sinceShot > READY && !away;
+    this.carried = toward(this.carried, carry ? 1 : 0, carry ? 6 : this.sinceShot < READY ? 30 : 10);
     // The weapon comes a little after the eyes.
     if (dt > 0) {
       const limit = (v: number) => THREE.MathUtils.clamp(v, -0.05, 0.05);
@@ -288,16 +304,30 @@ export class Hands {
       this.swayY = toward(this.swayY, limit((turned.y / dt) * 0.012), 10);
     }
     this.breath += dt;
-    const step = walked * Math.PI * 2;
+    const kind = heavy ? 'minigun' : 'rifle';
+    // From one foot to the other, and down with each one. The arms come a little after the body.
+    const side = Math.sin((pace - 0.12) * Math.PI) * this.stride;
+    const down = Math.cos((pace - 0.22) * Math.PI * 2) * this.stride;
+    const run = this.carried;
+    const swing = 0.35 + run * (heavy ? 0.45 : 1);
     this.rig.position.set(
-      Math.sin(step) * 0.016 * this.stride + this.swayX * 0.5,
-      -Math.abs(Math.cos(step)) * 0.016 * this.stride + Math.sin(this.breath * 1.7) * 0.0025 - this.lowered * 0.42 - this.swayY * 0.4,
-      this.kick,
+      side * 0.03 * swing + this.swayX * 0.5,
+      -down * 0.018 * swing - Math.abs(side) * 0.01 * run + Math.sin(this.breath * 1.7) * 0.0025 - this.lowered * 0.42 - this.swayY * 0.4,
+      this.kick + side * 0.016 * run,
     );
-    this.rig.rotation.set(this.kick * 0.55 - this.lowered * 0.5 - this.swayY, this.swayX, Math.sin(step) * 0.008 * this.stride + this.swayX * 0.6);
+    this.rig.rotation.set(this.kick * 0.55 - this.lowered * 0.5 - this.swayY, this.swayX, side * 0.016 * swing + this.swayX * 0.6);
+    // The weapon turns around its own middle, and the shoulders swing it from side to side.
+    const pose: Pose = POSE[kind];
+    const { at, turn } = CARRY[kind];
+    this[kind].position.fromArray(pose.at).addScaledVector(point.fromArray(at), run);
+    this[kind].rotation.set(
+      pose.turn[0] + (turn[0] - down * 0.045) * run,
+      pose.turn[1] + (turn[1] + side * 0.1) * run,
+      pose.turn[2] + (turn[2] + side * 0.06) * run,
+      'YXZ',
+    );
 
     this.letGo(dt);
-    const kind = heavy ? 'minigun' : 'rifle';
     this[kind].updateMatrix();
     this.flash.position.copy(MUZZLE[kind]).applyMatrix4(this[kind].matrix);
     this.shot.position.copy(this.flash.position).add(point.set(-0.05, 0.25, 0.35));

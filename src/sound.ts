@@ -24,7 +24,7 @@ const SOUNDS = {
   metal: { files: ['metal1', 'metal2', 'metal3'], gain: 0.24, voices: 4, gap: 0.05 },
   concrete: { files: ['concrete1', 'concrete2', 'concrete3'], gain: 0.3, voices: 4, gap: 0.05 },
   fall: { files: ['fall'], gain: 0.32, voices: 5, gap: 0.05 },
-  explosion: { files: ['explosion'], gain: 1, voices: 3, gap: 0.1 },
+  explosion: { files: ['explosion'], gain: 1.9, voices: 3, gap: 0.1 },
   flare: { files: ['flare'], gain: 0.6, voices: 1, gap: 0.3 },
   smoke: { files: ['smoke'], gain: 0.5, voices: 1, gap: 0.3 },
   // Passes over the place while the bomb falls, and goes away after the blast.
@@ -109,6 +109,8 @@ const LOW_HP = 30;
 
 /** Overall level. The limiter takes care of the peaks. */
 const BOOST = 2.2;
+/** What is left of the other sounds when a bomb explodes beside the soldier. */
+const DEAFENED = 0.15;
 const AMBIENCE_GAIN = 0.32;
 const BLAZE_GAIN = 0.6;
 /** Seconds over which one copy of the ambience or music turns into the next. */
@@ -204,6 +206,9 @@ export class Sound {
   private readonly voices = {} as Record<Name, { playing: number; last: number }>;
   /** What belongs to the match, silent while it is paused. */
   private readonly world = this.context.createGain();
+  /** All of the match but the blast of a bomb, which leaves the ears with nothing else for a moment. The music has its own. */
+  private readonly rest = this.context.createGain();
+  private readonly restOfMusic = this.context.createGain();
   private readonly musicBus = this.context.createGain();
   private readonly muffle = this.context.createBiquadFilter();
   /** Where the soldier looks in first person, so each sound comes from its side. Null from above, where the sides are the screen's. */
@@ -245,11 +250,11 @@ export class Sound {
     this.limiter.release.value = 0.15;
     this.master.connect(this.limiter).connect(this.context.destination);
     for (const name of Object.keys(SOUNDS) as Name[]) this.voices[name] = { playing: 0, last: -9 };
-    this.world.connect(this.master);
+    this.rest.connect(this.world).connect(this.master);
     this.mouth.connect(this.master);
     this.muffle.type = 'lowpass';
     this.muffle.frequency.value = OPEN;
-    this.musicBus.connect(this.muffle).connect(this.calm).connect(this.limiter);
+    this.musicBus.connect(this.muffle).connect(this.calm).connect(this.restOfMusic).connect(this.limiter);
     this.setVolume(volume);
     this.setMusic(music);
     void this.load();
@@ -303,8 +308,8 @@ export class Sound {
   update(sim: Sim, state: State, events: SimEvent[], dt: number, surfaceAt: (x: number, z: number) => Surface): void {
     const { player } = state;
     this.calm.gain.setTargetAtTime(this.facing === null ? 1 : CALM, this.context.currentTime, 0.5);
-    this.ambience = this.changeLoop(this.ambience, isNight(state.phase) ? 'night' : 'day', this.world, AMBIENCE_GAIN);
-    if (state.status === 'running' && sim.walls().length > 0) this.blaze = this.changeLoop(this.blaze, 'blaze', this.world, BLAZE_GAIN);
+    this.ambience = this.changeLoop(this.ambience, isNight(state.phase) ? 'night' : 'day', this.rest, AMBIENCE_GAIN);
+    if (state.status === 'running' && sim.walls().length > 0) this.blaze = this.changeLoop(this.blaze, 'blaze', this.rest, BLAZE_GAIN);
     else {
       this.blaze?.fadeOut();
       this.blaze = null;
@@ -323,7 +328,7 @@ export class Sound {
       // It falls in pieces, and the burst already sounds like it.
       else if (e.type === 'kill' && e.kind === 'bloater') continue;
       else if (e.type === 'kill') this.play('fall', this.from(player, e), e.kind === 'tank' ? 0.6 : 1);
-      else if (e.type === 'explosion') this.play('explosion', this.from(player, e, 40));
+      else if (e.type === 'explosion') this.explode(this.from(player, e, 60));
       else if (e.type === 'shot') this.shoot(e.heavy);
       else this.play(e.type);
     }
@@ -360,10 +365,20 @@ export class Sound {
     this.playZombies(sim.zombies(), player, dt);
   }
 
+  private explode(spot: Spot): void {
+    const now = this.context.currentTime;
+    for (const { gain } of [this.rest, this.restOfMusic]) {
+      gain.cancelScheduledValues(now);
+      gain.setTargetAtTime(1 - (1 - DEAFENED) * spot.gain, now, 0.01);
+      gain.setTargetAtTime(1, now + 0.5, 0.6);
+    }
+    this.play('explosion', spot, 1, undefined, this.world);
+  }
+
   private shoot(heavy: boolean): void {
     if (this.facing === null) return this.play(heavy ? 'heavy' : 'shot');
     this.play(heavy ? 'nearheavy' : 'near');
-    if (++this.shots % 4 === 0) this.play('casing', { pan: 0.5, gain: 1 }, 1, undefined, this.world, 0.4);
+    if (++this.shots % 4 === 0) this.play('casing', { pan: 0.5, gain: 1 }, 1, undefined, this.rest, 0.4);
   }
 
   private playStatus(state: State, dt: number): void {
@@ -529,7 +544,7 @@ export class Sound {
     return { pan: 0, gain, way: { x: (dz * sin - dx * cos) / far, z: (dx * sin + dz * cos) / far } };
   }
 
-  private play(name: Name, { pan, gain, way }: Spot = { pan: 0, gain: 1 }, rate = 1, seconds?: number, bus = this.world, wait = 0): void {
+  private play(name: Name, { pan, gain, way }: Spot = { pan: 0, gain: 1 }, rate = 1, seconds?: number, bus = this.rest, wait = 0): void {
     const sound = SOUNDS[name];
     const voice = this.voices[name];
     const now = this.context.currentTime;
@@ -540,7 +555,7 @@ export class Sound {
     voice.last = now;
     const source = this.context.createBufferSource();
     source.buffer = buffer;
-    source.playbackRate.value = seconds ? buffer.duration / seconds : rate * (bus === this.world ? 0.94 + Math.random() * 0.12 : 1);
+    source.playbackRate.value = seconds ? buffer.duration / seconds : rate * (bus !== this.master ? 0.94 + Math.random() * 0.12 : 1);
     const level = this.context.createGain();
     level.gain.value = sound.gain * gain;
     source.connect(level);

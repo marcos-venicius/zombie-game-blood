@@ -82,6 +82,10 @@ export interface Assets {
   asphalt: THREE.Texture;
   sidewalk: THREE.Texture;
   facade: THREE.Texture;
+  /** The sides of the buildings. */
+  brick: THREE.Texture;
+  /** Old cast concrete, 2 m wide. */
+  concrete: THREE.Texture;
   /** The ground of the cemetery, and its paths. */
   soil: THREE.Texture;
   gravel: THREE.Texture;
@@ -343,7 +347,7 @@ export async function loadAssets(config: Config): Promise<Assets> {
     t.anisotropy = 8;
     return t;
   };
-  const [soldier, zombies, props, things, own, stones, spray, flare, asphalt, sidewalk, facade, soil, gravel] = await Promise.all([
+  const [soldier, zombies, props, things, own, stones, spray, flare, asphalt, sidewalk, facade, brick, concrete, soil, gravel] = await Promise.all([
     model('soldier'),
     Promise.all(KINDS.map(model)),
     Promise.all(PROPS.map(model)),
@@ -355,6 +359,8 @@ export async function loadAssets(config: Config): Promise<Assets> {
     texture('asphalt'),
     texture('sidewalk'),
     texture('facade'),
+    texture('brick'),
+    texture('concrete'),
     texture('soil'),
     texture('gravel'),
   ]);
@@ -373,6 +379,8 @@ export async function loadAssets(config: Config): Promise<Assets> {
     asphalt,
     sidewalk,
     facade,
+    brick,
+    concrete,
     soil,
     gravel,
   };

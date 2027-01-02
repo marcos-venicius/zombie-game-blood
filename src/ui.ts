@@ -405,6 +405,7 @@ export interface Settings {
   music: number;
   turning: number;
   speech: boolean;
+  cameraAttached: boolean;
 }
 export type SetSetting = <Which extends keyof Settings>(which: Which, value: Settings[Which]) => void;
 
@@ -427,11 +428,12 @@ const sightPicker = (chosen: Sight) =>
     .map(([sight, name]) => `<label class="${sight}"><input type="radio" name="sight" value="${sight}" ${sight === chosen ? 'checked' : ''}><span>${name}</span></label>`)
     .join('')}</fieldset>`;
 
-const settings = ({ volume, music, turning, speech }: Settings) => {
+const settings = ({ volume, music, turning, speech, cameraAttached }: Settings) => {
   const slider = (id: string, name: string, value: number) =>
     `<label>${name}<input id="${id}" type="range" min="0" max="1" step="0.05" value="${value}"></label>`;
   return `<div class="volumes">${slider('volume', 'Efeitos', volume)}${slider('music', 'Música', music)}${slider('turning', 'Mouse', turning)}
-    <label>Falas<input id="speech" type="checkbox" ${speech ? 'checked' : ''}></label></div>`;
+    <label>Falas<input id="speech" type="checkbox" ${speech ? 'checked' : ''}></label>
+    <label class="wide"><input id="cameraAttached" type="checkbox" ${cameraAttached ? 'checked' : ''}>Câmera de cima presa ao soldado</label></div>`;
 };
 
 function onSettings(change: SetSetting): void {
@@ -440,11 +442,13 @@ function onSettings(change: SetSetting): void {
     input.addEventListener('input', () => change(which, input.valueAsNumber));
     if (which === 'volume') input.addEventListener('change', () => cue('click'));
   }
-  const speech = $('speech') as HTMLInputElement;
-  speech.addEventListener('change', () => {
-    change('speech', speech.checked);
-    cue('click');
-  });
+  for (const which of ['speech', 'cameraAttached'] as const) {
+    const box = $(which) as HTMLInputElement;
+    box.addEventListener('change', () => {
+      change(which, box.checked);
+      cue('click');
+    });
+  }
 }
 
 /** Steps through an animation. After skip(), everything left happens at once. */

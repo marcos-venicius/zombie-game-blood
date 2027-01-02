@@ -46,6 +46,7 @@ const { rules, view } = await load().catch((error) => {
 const { config } = rules;
 const hud = new Hud(config);
 const save = loadSave();
+view.attached = save.cameraAttached;
 const sound = new Sound(config, save.volume, save.music, save.speech);
 onCue((name, rate, gain) => sound.cue(name, rate, gain));
 const input = new Input(canvas, escape, pause, () => notebook.close());
@@ -200,6 +201,7 @@ function setSetting<Which extends keyof Settings>(which: Which, value: Settings[
   sound.setVolume(save.volume);
   sound.setMusic(save.music);
   sound.setSpeech(save.speech);
+  view.attached = save.cameraAttached;
 }
 
 function showMenu(): void {

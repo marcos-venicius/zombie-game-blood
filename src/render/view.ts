@@ -31,8 +31,20 @@ const DEATH_SECONDS = 2.7;
 const FALL_SECONDS = 0.55;
 /** Who asks the system for less motion gets a fainter shake. */
 const SHAKE = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0.25 : 1;
+/** How hard a bomb shakes the camera, and at how many meters it is half of that. */
+const QUAKE = 2.8;
+const QUAKE_REACH = 32;
 const MAX_BULLETS = 64;
 const FORWARD = new THREE.Vector3(0, 0, 1);
+/** In first person, how the head moves with each step of a run: meters to the side and down, and radians of tilt and nod. */
+const HEAD = { side: 0.028, down: 0.042, tilt: 0.011, nod: 0.007 };
+/** And how much of it is left while shooting. */
+const STEADY = 0.35;
+/** Degrees the view opens in a run, and radians the head leans when running to the side. */
+const RUSH = 4;
+const LEAN = 0.014;
+/** Slower than this, in meters per second, the soldier isn't running: it is the horde that pushes them. */
+const RUNNING = 2;
 /** The camera from above, and the one in the eyes of the soldier, with how high they are. */
 const LENS = { above: { fov: 50, near: 1 }, eyes: { fov: 70, near: 0.08 } };
 export const EYES = 1.64;
@@ -168,6 +180,15 @@ export class View {
   /** Seconds since the phase began. */
   private sinceStart = 0;
   private walked = 0;
+  /** Steps of the run in first person, in time with their sound: a foot touches the ground at each whole number. */
+  private pace = 0.5;
+  /** From 0 to 1, how much the run moves the head, and to which side the soldier goes. */
+  private running = 0;
+  private leaning = 0;
+  /** Seconds since the last shot. */
+  private sinceShot = 9;
+  /** From above, the camera never leaves the soldier, instead of giving them some room. */
+  attached = true;
   private legs = 0;
   /** The animation's own pose of the bones that drawSoldier turns. */
   private readonly poses: { bone: THREE.Object3D; pose: THREE.Quaternion }[];
@@ -214,6 +235,8 @@ export class View {
   private readonly bubble = new THREE.Sphere(new THREE.Vector3(), MARGIN);
   /** How far the camera is thrown around, in meters. */
   private shake = 0;
+  /** The same, of a bomb: stronger, and the ground takes longer to settle. */
+  private quake = 0;
   /** From 0 to 1, how much of the way to the dead soldier the camera has gone. */
   private closeUp = 0;
   /** From 0 to 1, from standing to lying dead, and the way the soldier faces while falling backwards. */
@@ -343,7 +366,8 @@ export class View {
     this.zone.position.set(goal.x, this.zone.position.y, goal.z);
     this.zone.visible = !boss;
     this.focus.set(player.x, 0, player.z);
-    this.closeUp = this.shake = this.fall = 0;
+    this.closeUp = this.shake = this.quake = this.fall = this.running = this.leaning = 0;
+    this.pace = 0.5;
     this.look = eyes ? { yaw: player.yaw, pitch: 0 } : null;
     Object.assign(this.looked, this.look);
     Object.assign(this.camera, eyes ? LENS.eyes : LENS.above);
@@ -431,10 +455,14 @@ export class View {
 
     this.follow(dead, px, pz, dt);
     this.shake *= Math.exp(-dt * 5);
+    this.quake *= Math.exp(-dt * 2);
     if (dead) this.closeUp = Math.min(1, this.closeUp + dt / DEATH_SECONDS);
     this.camera.position.copy(this.focus).add(position.lerpVectors(CAMERA_OFFSET, DEATH_OFFSET, THREE.MathUtils.smootherstep(this.closeUp, 0, 1)));
     this.camera.lookAt(this.focus);
-    if (this.look) this.seeThroughEyes(px, pz);
+    if (this.look) {
+      this.runWith(player, sceneDt);
+      this.seeThroughEyes(px, pz);
+    }
     this.shakeCamera();
     this.camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(matrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
@@ -453,12 +481,25 @@ export class View {
     const turned = { x: this.look.yaw - this.looked.yaw, y: this.look.pitch - this.looked.pitch };
     Object.assign(this.looked, this.look);
     const age = this.signal.age(bomb);
-    const moving = Math.hypot(player.x - player.prevX, player.z - player.prevZ) > 0.01;
-    this.hands.draw(state.minigun > 0, this.walked, moving, turned, state.healing > 0 || age < 0.5, sceneDt);
+    const moving = Math.hypot(player.x - player.prevX, player.z - player.prevZ) / this.config.step > RUNNING;
+    this.hands.draw(state.minigun > 0, this.pace, moving, turned, state.healing > 0 || age < 0.5, sceneDt);
     this.renderer.autoClear = false;
     this.renderer.clearDepth();
     this.renderer.render(this.hands.scene, this.hands.camera);
     this.renderer.autoClear = true;
+  }
+
+  private runWith({ x, z, prevX, prevZ }: State['player'], dt: number): void {
+    const { yaw } = this.look!;
+    const speed = Math.hypot(x - prevX, z - prevZ) / this.config.step;
+    const moving = speed > RUNNING;
+    this.sinceShot += dt;
+    // Like the sound of the steps, each run begins in the middle of one.
+    this.pace = moving ? this.pace + (speed * dt) / (SOLDIER_STRIDE / 2) : this.running < 0.05 ? 0.5 : this.pace;
+    const toward = (now: number, goal: number, rate: number) => now + (goal - now) * (1 - Math.exp(-dt * rate));
+    this.running = toward(this.running, moving ? (this.sinceShot < 0.5 ? STEADY : 1) : 0, moving ? 6 : 9);
+    const right = moving ? ((z - prevZ) * Math.sin(yaw) - (x - prevX) * Math.cos(yaw)) / (speed * this.config.step) : 0;
+    this.leaning = toward(this.leaning, right, 6);
   }
 
   /** Puts the camera in the eyes, or on its way out of them when the soldier dies. */
@@ -466,9 +507,16 @@ export class View {
     const { yaw, pitch } = this.look!;
     const { camera } = this;
     const out = THREE.MathUtils.smootherstep(this.closeUp, 0, 1);
-    const step = Math.abs(Math.sin(this.walked * Math.PI * 2)) * 0.03;
-    camera.position.lerp(boneAt.set(x, EYES - step, z), 1 - out);
-    rotation.setFromEuler(euler.set(pitch, yaw + Math.PI, 0, 'YXZ'));
+    // Lowest right after a foot touches the ground, and over each foot in turn.
+    const down = Math.cos((this.pace - 0.1) * Math.PI * 2) * this.running;
+    const side = Math.sin(this.pace * Math.PI) * this.running;
+    camera.position.lerp(boneAt.set(x - Math.cos(yaw) * side * HEAD.side, EYES - down * HEAD.down, z + Math.sin(yaw) * side * HEAD.side), 1 - out);
+    rotation.setFromEuler(euler.set(pitch - down * HEAD.nod, yaw + Math.PI, -side * HEAD.tilt - this.leaning * LEAN, 'YXZ'));
+    const fov = LENS.eyes.fov + RUSH * this.running * (1 - out);
+    if (Math.abs(camera.fov - fov) > 0.01) {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+    }
     euler.order = 'XYZ';
     camera.quaternion.slerp(rotation, 1 - out);
     if (out === 0) camera.rotateX(this.hands.recoil);
@@ -484,26 +532,33 @@ export class View {
     if (dead) {
       // The dead soldier lies behind the spot where they stood.
       target.set(x - Math.sin(this.fallYaw) * 0.9, 0, z - Math.cos(this.fallYaw) * 0.9);
-    } else {
+    } else if (this.attached) target.set(x, 0, z);
+    else {
       const side = FREE_SIDE * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * CAMERA_OFFSET.length() * camera.aspect;
       target.x = THREE.MathUtils.clamp(focus.x, x - side, x + side);
       target.z = THREE.MathUtils.clamp(focus.z, z - FREE_BOTTOM, z + FREE_TOP);
     }
-    focus.lerp(target, 1 - Math.exp(-dt * (dead ? 3.5 : 7)));
+    // Attached, just enough delay to take the edge off each start and stop.
+    focus.lerp(target, 1 - Math.exp(-dt * (dead ? 3.5 : this.attached ? 22 : 7)));
   }
 
   /** Waves that never line up feel like a blow; pure random numbers feel like static. */
   private shakeCamera(): void {
     // Closer, the same movement looks larger.
-    const force = this.shake * SHAKE * (1 - 0.6 * this.closeUp);
+    const inside = this.look !== null && this.closeUp === 0;
+    const force = Math.max(this.shake, this.quake * (inside ? 1.7 : 1)) * SHAKE * (1 - 0.6 * this.closeUp);
     const t = this.time * 60;
-    if (this.look && this.closeUp === 0) {
+    // A bomb also throws up and down what is standing.
+    const jump = this.quake * SHAKE * (1 - this.closeUp) * (Math.sin(t * 0.83 + 3) + Math.sin(t * 0.49));
+    if (inside) {
+      this.camera.position.y += jump * 0.035;
       // Turns the head instead of moving it, which could put it inside a wall.
       this.camera.rotateX(force * (Math.sin(t * 0.9) + Math.sin(t * 0.53 + 1)) * 0.011);
       this.camera.rotateY(force * (Math.sin(t * 0.77 + 2) + Math.sin(t * 0.61)) * 0.011);
       this.camera.rotateZ(force * Math.sin(t * 0.47 + 4) * 0.022);
       return;
     }
+    this.camera.position.y += jump * 0.4;
     this.camera.position.x += force * (Math.sin(t * 0.9) + Math.sin(t * 0.53 + 1)) * 0.5;
     this.camera.position.z += force * (Math.sin(t * 0.77 + 2) + Math.sin(t * 0.61)) * 0.5;
     this.camera.rotateZ(force * Math.sin(t * 0.47 + 4) * 0.022);
@@ -612,6 +667,7 @@ export class View {
       switch (e.type) {
         case 'shot':
           this.hands.shoot(e.heavy);
+          this.sinceShot = 0;
           if (e.heavy) {
             this.spin = 9;
             this.shake = Math.max(this.shake, this.look ? 0.3 : 0.16);
@@ -650,7 +706,7 @@ export class View {
           this.explode(e.x, e.z);
           this.particles.burst(40, e.x, 0.6, e.z, 0xffa04a, { look: 'spark', speed: 13, up: 11, size: 0.13, life: 0.8, gravity: 18 });
           this.particles.burst(24, e.x, 0.6, e.z, 0x2c2925, { look: 'chip', speed: 8, up: 9, size: 0.24, life: 1.1, gravity: 18 });
-          this.shake = Math.max(this.shake, 2.2 / (1 + (Math.hypot(e.x - this.focus.x, e.z - this.focus.z) / 14) ** 2));
+          this.quake = Math.max(this.quake, QUAKE / (1 + (Math.hypot(e.x - this.focus.x, e.z - this.focus.z) / QUAKE_REACH) ** 2));
           break;
         case 'hurt':
           this.shake = Math.max(this.shake, 0.8);
